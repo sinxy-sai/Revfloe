@@ -1,6 +1,6 @@
 # 与 Git 互操作
 
-Revfloe 用 Go 直接读写 SHA-1 仓库。可执行文件不启动 Git 子进程。测试会调用独立的 Git 程序核对双方看到的数据。
+Revfloe 用 Go 直接读写 SHA-1 仓库。Git 网络协议由 Go 实现。SSH 连接使用 OpenSSH，HTTPS 可调用用户配置的凭据助手。测试会调用独立的 Git 程序核对双方看到的数据。
 
 ## 选择仓库目录
 
@@ -24,7 +24,10 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 | [属性和转换](attributes.md) | 核对 `git check-attr`、`git ls-files --eol`、`git hash-object` 以及检出后的文件字节 |
 | [打包对象](https://git-scm.com/docs/gitformat-pack) | 双方轮流打包和检验，覆盖 v2 包索引、偏移和 ID 差分、薄包补齐和 cruft 时间戳 |
 | [Smart HTTP](https://git-scm.com/docs/gitprotocol-http) | Revfloe 客户端访问 Git 的上传和接收服务，Git 客户端访问 Revfloe 本机服务 |
-| [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0 引用公告、want/have、pack、单分支推送和状态回报 |
+| [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0、v1 引用公告、want/have、side-band-64k、单分支推送和状态回报 |
+| [协议 v2](https://git-scm.com/docs/gitprotocol-v2) | ls-refs、unborn、symrefs、peel、fetch、增量请求与 Pack 多路复用 |
+| [SSH 与标准流](network.md) | Revfloe 客户端与 Git 上传、接收进程互通，Git 客户端直接调用 Revfloe 服务命令 |
+| [HTTPS 认证](network.md) | Basic、Bearer、凭据助手、按路径隔离、无权限拒绝、重试与证书校验 |
 
 `revfloe fsck` 检查引用、HEAD、索引和引用日志指向的可达对象。`--no-reflogs` 可跳过日志。加 `--full` 会逐个校验普通松散对象、包内容和包索引，包括不可达对象的存储完整性。语义检查范围与 `git fsck --strict` 有差异。参阅[对象库维护指南](maintenance.md)。
 
@@ -32,8 +35,6 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 
 ## 远端地址与认证
 
-远端可填写本地路径、`file://`、`http://` 或 `https://`。网络端需提供 Smart HTTP。网络环境需要代理时，可给当前进程设置 `HTTPS_PROXY` 或 `HTTP_PROXY`。地址应为最终仓库地址，不接受其中嵌入用户名、令牌、查询参数或片段，不跟随重定向。
-
-HTTPS Basic 认证读取进程环境变量 `REVFLOE_HTTP_HOST`、`REVFLOE_HTTP_USER`、`REVFLOE_HTTP_PASSWORD`。HOST 必须与地址中的主机和显式端口完全匹配。程序只在 HTTPS 请求中使用这些值。不要把令牌写入仓库、命令示例或提交记录。本机回环测试使用无认证 HTTP。
+支持本地路径、`file://`、`ssh://`、scp 风格地址、Smart HTTP(S) 和只读 `git://`。HTTP 明文连接不发送认证信息。读取优先协商 v2，推送使用 receive-pack 和明确的状态回报。配置示例、凭据管理与本机服务权限见[网络指南](network.md)。
 
 更多边界见[当前限制](limitations.md)。

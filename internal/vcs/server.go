@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -15,7 +16,12 @@ import (
 
 // serve is for local interoperability and development. Bind only to loopback,
 // accept no cross-origin browser calls, and require explicit opt-in to writes.
-func (r *repo) serve(port string, writable bool, out io.Writer) error {
+func (r *repo) serve(opt options, out io.Writer) error {
+	port, writable := opt.get("--port", "9418"), opt.has("--allow-push")
+	auth, err := serveAuth(opt)
+	if err != nil {
+		return err
+	}
 	if !r.bare {
 		return errors.New("serve requires a bare repository")
 	}
@@ -28,12 +34,20 @@ func (r *repo) serve(port string, writable bool, out io.Writer) error {
 		return err
 	}
 	defer listener.Close()
-	s := http.Server{Handler: r.handler(writable), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Minute, WriteTimeout: 30 * time.Minute, IdleTimeout: 30 * time.Second}
-	fmt.Fprintf(out, "Serving http://%s/repo.git (local only, push=%t)\n", listener.Addr(), writable)
+	s := http.Server{Handler: r.serviceHandler(writable, auth), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Minute, WriteTimeout: 30 * time.Minute, IdleTimeout: 30 * time.Second}
+	scheme := "http"
+	if opt.has("--tls-cert") {
+		scheme = "https"
+	}
+	fmt.Fprintf(out, "Serving %s://%s/repo.git (local only, push=%t, auth=%t)\n", scheme, listener.Addr(), writable, auth != nil)
+	if opt.has("--tls-cert") {
+		return s.ServeTLS(listener, opt["--tls-cert"], opt["--tls-key"])
+	}
 	return s.Serve(listener)
 }
 
-func (r *repo) handler(writable bool) http.Handler {
+func (r *repo) handler(writable bool) http.Handler { return r.serviceHandler(writable, nil) }
+func (r *repo) serviceHandler(writable bool, auth *serviceAuth) http.Handler {
 	var lock sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		host, _, _ := net.SplitHostPort(req.Host)
@@ -52,6 +66,10 @@ func (r *repo) handler(writable bool) http.Handler {
 			http.NotFound(w, req)
 			return
 		}
+		if !auth.allowed(w, req, service == receiveService) {
+			return
+		}
+		version := serverVersion(req.Header.Get("Git-Protocol"), service)
 		if service == "git-receive-pack" && (!writable || !r.bare) {
 			http.Error(w, "read-only repository", http.StatusForbidden)
 			return
@@ -68,7 +86,10 @@ func (r *repo) handler(writable bool) http.Handler {
 		var data []byte
 		suffix := "advertisement"
 		if adv {
-			data, err = local.advertisement(service)
+			data, err = local.advertisement(service, version)
+			if version != 2 {
+				data = append([]byte(packet("# service="+service+"\n")+"0000"), data...)
+			}
 		} else {
 			if req.Header.Get("Content-Type") != "application/x-"+service+"-request" {
 				http.Error(w, "expected Git request", 415)
@@ -93,7 +114,12 @@ func (r *repo) handler(writable bool) http.Handler {
 				}
 				w.Header().Set("Content-Type", "application/x-git-upload-pack-result")
 				response := &uploadResponse{dst: w}
-				if err = local.uploadTo(body, response); err != nil {
+				if version == 2 {
+					err = local.serveV2(body, response)
+				} else {
+					err = local.uploadTo(body, response)
+				}
+				if err != nil {
 					if response.started {
 						panic(http.ErrAbortHandler)
 					}
@@ -134,7 +160,10 @@ func (r *repo) publicRefs(includeHEAD bool) (map[string]string, string, error) {
 	return refs, head, nil
 }
 
-func (r *repo) advertisement(service string) ([]byte, error) {
+func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
+	if wireVersion == 2 {
+		return []byte(packet("version 2\n") + packet("agent=Revfloe/"+version+"\n") + packet("ls-refs=unborn\n") + packet("fetch\n") + packet("object-format=sha1\n") + "0000"), nil
+	}
 	upload := service == "git-upload-pack"
 	refs, head, err := r.publicRefs(upload)
 	if err != nil {
@@ -142,13 +171,15 @@ func (r *repo) advertisement(service string) ([]byte, error) {
 	}
 	caps := "report-status ofs-delta"
 	if upload {
-		caps = "multi_ack_detailed ofs-delta"
+		caps = "multi_ack_detailed ofs-delta side-band-64k no-progress"
 		if head != "HEAD" {
 			caps += " symref=HEAD:" + head
 		}
 	}
 	var out strings.Builder
-	out.WriteString(packet("# service="+service+"\n") + "0000")
+	if wireVersion == 1 {
+		out.WriteString(packet("version 1\n"))
+	}
 	if len(refs) == 0 {
 		refs["capabilities^{}"] = zeroID
 	}
@@ -158,98 +189,30 @@ func (r *repo) advertisement(service string) ([]byte, error) {
 			line += "\x00" + caps
 		}
 		out.WriteString(packet(line + "\n"))
+		if upload && strings.HasPrefix(name, "refs/tags/") {
+			p, err := r.peeledTag(refs[name])
+			if err != nil {
+				return nil, err
+			}
+			if p != "" {
+				out.WriteString(packet(p + " " + name + "^{}\n"))
+			}
+		}
 	}
 	out.WriteString("0000")
 	return []byte(out.String()), nil
 }
 
-// Every request is independent. Only advertised tips may be requested.
 func (r *repo) uploadTo(body []byte, dst io.Writer) error {
-	refs, _, err := r.publicRefs(true)
-	if err != nil {
-		return err
-	}
-	allowed := map[string]bool{}
-	for _, id := range refs {
-		allowed[id] = true
-	}
-	var wants []string
-	have := map[string]bool{}
-	var reply strings.Builder
-	var common string
-	done, detailed := false, false
-	opt := standardPack()
-	opt.ofs = false
-	for len(body) > 0 {
-		var row []byte
-		row, body, err = readPacket(body)
-		if err != nil {
-			return err
-		}
-		if row == nil {
-			continue
-		}
-		fields := strings.Fields(string(row))
-		if len(fields) == 1 && fields[0] == "done" {
-			done = true
-			break
-		}
-		if len(fields) < 2 || !validOID(fields[1]) {
-			return errPack
-		}
-		id := fields[1]
-		switch fields[0] {
-		case "want":
-			if !allowed[id] {
-				return errPack
-			}
-			wants = append(wants, id)
-			for _, cap := range fields[2:] {
-				if cap == "ofs-delta" {
-					opt.ofs = true
-				}
-				if cap == "multi_ack_detailed" {
-					detailed = true
-				}
-			}
-		case "have":
-			if _, err := r.getCommit(id); err == nil && !have[id] {
-				have[id] = true
-				common = id
-				if detailed {
-					reply.WriteString(packet("ACK " + id + " common\n"))
-				}
-			}
-		default:
-			return errPack
-		}
-	}
-	if len(wants) == 0 {
-		return errPack
-	}
-	if common != "" && done {
-		reply.WriteString(packet("ACK " + common + "\n"))
-	} else {
-		reply.WriteString(packet("NAK\n"))
-	}
-	if !done {
-		_, err = io.WriteString(dst, reply.String())
-		return err
-	}
-	ids, err := r.sendObjects(wants, have)
-	if err != nil {
-		return err
-	}
-	if _, err = io.WriteString(dst, reply.String()); err != nil {
-		return err
-	}
-	_, err = r.writePack(dst, ids, opt, nil)
-	return err
+	return r.uploadRequest(bytes.NewReader(body), dst, false)
 }
 
 // Receive one branch per request. Refuse deletes, force pushes, and updates
 // whose old ID no longer matches the advertised value.
 func (r *repo) receiveFrom(body io.Reader) ([]byte, error) {
+	return r.receiveRequest(body, true)
+}
+func (r *repo) receiveRequest(body io.Reader, requireEOF bool) ([]byte, error) {
 	line, err := nextPacket(body)
 	if err != nil {
 		return nil, err
@@ -275,7 +238,7 @@ func (r *repo) receiveFrom(body io.Reader) ([]byte, error) {
 	}
 	status := "ok " + ref
 	err = r.mutate("receive-pack", func() error {
-		if _, err := r.readPack(body); err != nil {
+		if _, err := r.consumePack(body, requireEOF); err != nil {
 			return err
 		}
 		ok, err := r.fastForward(old, tip)

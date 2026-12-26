@@ -33,4 +33,4 @@ type SP decimal-length NUL payload
 
 包索引 `.idx` v2 包含 256 项累计计数表、按字节排序的对象 ID、压缩记录 CRC32、32 位偏移表、可选的 64 位大偏移表、包校验与索引校验。`.mtimes` v1 按同样的 ID 顺序保存不可达对象的修改时间，尾部同时校验包身份和时间表。
 
-[Smart HTTP](https://git-scm.com/docs/gitprotocol-http)请求先发现引用，再调用上传或接收端点。协商消息的长度用四位十六进制数编码，计入自身四个字节，`0000` 表示 flush。协议细节见 [Git pack 协议](https://git-scm.com/docs/gitprotocol-pack)。
+[Smart HTTP](https://git-scm.com/docs/gitprotocol-http)请求先发现引用，再调用上传或接收端点。协商消息的长度用四位十六进制数编码，计入自身四个字节，`0000` 表示 flush。[协议 v2](https://git-scm.com/docs/gitprotocol-v2) 中，`0001` 分隔段落，`0002` 标记无状态响应结束。v2 的 `packfile` 和协商过 `side-band-64k` 的旧协议传输以首字节区分对象数据、进度和错误。SSH、只读 `git://` 和 HTTP 共用[协议处理](network.md)。

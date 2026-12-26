@@ -217,8 +217,8 @@ func TestIncrementalPackSelection(t *testing.T) {
 	if err = r.uploadTo([]byte(req), &response); err != nil {
 		t.Fatal(err)
 	}
-	_, wire, err := readPacket(response.Bytes())
-	if err != nil || be.Uint32(wire[8:]) != 3 {
+	_, err = nextPacket(&response)
+	if err != nil || response.Len() < 12 || be.Uint32(response.Bytes()[8:]) != 3 {
 		t.Fatal("incremental HTTP response", err)
 	}
 	if ok, err := r.fastForward(old, tip); err != nil || !ok {

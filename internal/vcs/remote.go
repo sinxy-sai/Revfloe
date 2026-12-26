@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,34 +139,6 @@ func transfer(source, target *repo, tips []string) error {
 func remoteSection(name string) string { return "remote \"" + name + "\"" }
 func branchSection(name string) string { return "branch \"" + name + "\"" }
 
-func remotePath(location string) (string, error) {
-	if strings.Contains(location, "://") {
-		u, err := url.Parse(location)
-		if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return "", errors.New("invalid remote URL; do not store credentials in URLs")
-		}
-		switch u.Scheme {
-		case "http", "https":
-			return strings.TrimSuffix(location, "/"), nil
-		case "file":
-			if u.Host != "" && u.Host != "localhost" {
-				return "", errors.New("expected a local file URL")
-			}
-			location = u.Path
-			if len(location) > 3 && location[0] == '/' && location[2] == ':' {
-				location = location[1:]
-			}
-		default:
-			return "", errors.New("supported transports: local path, file, HTTP and HTTPS")
-		}
-	}
-	if strings.Contains(location, "@") && strings.Contains(location, ":") {
-		return "", errors.New("SSH transport not supported")
-	}
-	abs, err := filepath.Abs(location)
-	return filepath.ToSlash(abs), err
-}
-
 func (r *repo) addRemote(name, location string) error {
 	if strings.ContainsAny(name, "/\"") || validRef("refs/remotes/"+name) != nil {
 		return errors.New("invalid remote name")
@@ -179,6 +150,9 @@ func (r *repo) addRemote(name, location string) error {
 	loc, err := remotePath(location)
 	if err != nil {
 		return err
+	}
+	if strings.ContainsAny(loc, "#;\"") {
+		return errRemote
 	}
 	return r.appendConfig(section, "url", loc, "fetch", "+refs/heads/*:refs/remotes/"+name+"/*")
 }
@@ -198,12 +172,12 @@ func (r *repo) remotes(out io.Writer, verbose bool) error {
 			}
 			seen[name] = true
 			if verbose {
-				loc := r.config(remoteSection(name), "url")
-				if u, err := url.Parse(loc); err == nil && u.User != nil {
-					u.User = nil
-					loc = u.String()
+				loc := remoteDisplay(r.config(remoteSection(name), "url"))
+				push := loc
+				if raw := r.config(remoteSection(name), "pushurl"); raw != "" {
+					push = remoteDisplay(raw)
 				}
-				fmt.Fprintf(out, "%s\t%s (fetch)\n%s\t%s (push)\n", name, loc, name, loc)
+				fmt.Fprintf(out, "%s\t%s (fetch)\n%s\t%s (push)\n", name, loc, name, push)
 			} else {
 				fmt.Fprintln(out, name)
 			}
@@ -224,21 +198,85 @@ func (r *repo) upstream(branch, remote string) error {
 }
 
 func (r *repo) location(remote string) (string, error) {
-	loc := r.config(remoteSection(remote), "url")
-	if loc == "" {
-		return "", fmt.Errorf("unknown remote: %s", remote)
-	}
-	if strings.Contains(loc, "://") {
-		return remotePath(loc)
-	}
-	if !filepath.IsAbs(loc) {
-		loc = filepath.Join(r.root, loc)
-	}
-	return loc, nil
+	return r.remoteLocation(remote, false)
 }
 
-func isHTTP(loc string) bool {
-	return strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")
+func (r *repo) remoteLocation(remote string, push bool) (string, error) {
+	loc := r.config(remoteSection(remote), "url")
+	if loc == "" {
+		if strings.ContainsAny(remote, "@:/\\") {
+			return "", errors.New("expected a configured remote name")
+		}
+		return "", fmt.Errorf("unknown remote: %s", remote)
+	}
+	if push {
+		if target := r.config(remoteSection(remote), "pushurl"); target != "" {
+			loc = target
+		}
+	}
+	if _, _, scp := scpParts(loc); !scp && !strings.Contains(loc, "://") && !filepath.IsAbs(loc) {
+		loc = filepath.Join(r.root, loc)
+	}
+	return remotePath(loc)
+}
+
+// Replace the existing URL in place: appending a second url would make
+// Git and Revfloe choose different destinations. Preserve unrelated keys.
+func (r *repo) setRemoteURL(name, raw string, push bool) error {
+	if strings.ContainsAny(name, "/\"") || validRef("refs/remotes/"+name) != nil {
+		return errors.New("invalid remote name")
+	}
+	section := remoteSection(name)
+	if r.config(section, "url") == "" {
+		return errors.New("unknown remote")
+	}
+	loc, err := remotePath(raw)
+	if err != nil {
+		return err
+	}
+	if strings.ContainsAny(loc, "#;\"") {
+		return errRemote
+	}
+	field := "url"
+	if push {
+		field = "pushurl"
+	}
+	if r.config("extensions", "worktreeconfig") == "true" && configValue(r.file("config.worktree"), section, field) != "" {
+		return errors.New("remote URL is set in config.worktree")
+	}
+	old, err := os.ReadFile(r.file("config"))
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(old), "\n")
+	match, index := false, -1
+	for i, line := range lines {
+		s := strings.TrimSpace(line)
+		if strings.HasPrefix(s, "[") {
+			match = s == "["+section+"]"
+			continue
+		}
+		key, _, ok := strings.Cut(s, "=")
+		if match && ok && strings.EqualFold(strings.TrimSpace(key), field) {
+			if index != -1 || strings.HasSuffix(s, "\\") {
+				return errors.New("cannot replace multiple or continued remote URLs")
+			}
+			index = i
+		}
+	}
+	if index < 0 {
+		if push {
+			return r.appendConfig(section, field, loc)
+		}
+		return errors.New("cannot locate remote URL in config")
+	}
+	lines[index] = "\t" + field + " = " + loc
+	return r.mutate("remote set-url", func() error {
+		if err := r.expect("config", old); err != nil {
+			return err
+		}
+		return r.setMeta("config", []byte(strings.Join(lines, "\n")))
+	})
 }
 
 func (r *repo) fetch(remote string, w io.Writer) (string, error) {
@@ -249,8 +287,17 @@ func (r *repo) fetch(remote string, w io.Writer) (string, error) {
 	var refs map[string]string
 	var head string
 	var src *repo
-	if isHTTP(loc) {
-		refs, head, err = advertise(loc, "git-upload-pack")
+	var peer *wireSession
+	e, err := remoteEndpoint(loc)
+	if err != nil {
+		return "", err
+	}
+	if e.scheme != "" {
+		peer, err = r.connect(e, uploadService)
+		if err == nil {
+			defer peer.abort()
+			refs, head = peer.refs, peer.head
+		}
 	} else {
 		src, err = openRepo(loc, false)
 		if err == nil {
@@ -293,6 +340,11 @@ func (r *repo) fetch(remote string, w io.Writer) (string, error) {
 		updates[local] = oid
 		wants = append(wants, oid)
 	}
+	if len(wants) == 0 && peer != nil {
+		if err = peer.finish(); err != nil {
+			return "", err
+		}
+	}
 	if len(wants) > 0 {
 		var fetched, report strings.Builder
 		err = r.mutate("fetch", func() error {
@@ -300,7 +352,7 @@ func (r *repo) fetch(remote string, w io.Writer) (string, error) {
 				if err := transfer(src, r, wants); err != nil {
 					return err
 				}
-			} else if err := r.httpFetch(loc, wants); err != nil {
+			} else if err := peer.fetch(r, wants); err != nil {
 				return err
 			}
 			if _, err := r.reachable(wants, nil); err != nil {
@@ -325,7 +377,7 @@ func (r *repo) fetch(remote string, w io.Writer) (string, error) {
 }
 
 func (r *repo) push(remote, branch string, setUpstream bool, w io.Writer) error {
-	loc, err := r.location(remote)
+	loc, err := r.remoteLocation(remote, true)
 	if err != nil {
 		return err
 	}
@@ -343,11 +395,18 @@ func (r *repo) push(remote, branch string, setUpstream bool, w io.Writer) error 
 	var dst *repo
 	common := map[string]bool{}
 	var old string
-	if isHTTP(loc) {
-		refs, _, err := advertise(loc, "git-receive-pack")
+	var peer *wireSession
+	e, err := remoteEndpoint(loc)
+	if err != nil {
+		return err
+	}
+	if e.scheme != "" {
+		peer, err = r.connect(e, receiveService)
 		if err != nil {
 			return err
 		}
+		defer peer.abort()
+		refs := peer.refs
 		old = refs[ref]
 		// A newly created branch often shares most history with another
 		// branch or tag advertised by the receiver.
@@ -406,9 +465,14 @@ func (r *repo) push(remote, branch string, setUpstream bool, w io.Writer) error 
 			if err != nil {
 				return err
 			}
-			if err = r.httpPush(loc, ref, old, tip, ids); err != nil {
+			if err = peer.push(r, ref, old, tip, ids); err != nil {
 				return err
 			}
+		}
+	}
+	if tip == old && peer != nil {
+		if err = peer.finish(); err != nil {
+			return err
 		}
 	}
 	err = r.mutate("push", func() error {
@@ -437,17 +501,21 @@ func (r *repo) push(remote, branch string, setUpstream bool, w io.Writer) error 
 }
 
 func cloneRepo(src, dest, branch string, native bool, w io.Writer) error {
-	loc, err := remotePath(src)
+	e, err := remoteEndpoint(src)
 	if err != nil {
 		return err
 	}
-	if !isHTTP(loc) {
+	loc := e.location
+	if e.scheme == "" {
 		if _, err = openRepo(loc, false); err != nil {
 			return err
 		}
 	}
 	if dest == "" {
-		dest = strings.TrimSuffix(filepath.Base(loc), ".git")
+		dest, err = e.cloneName()
+		if err != nil {
+			return err
+		}
 	}
 	if items, err := os.ReadDir(dest); err == nil && len(items) > 0 {
 		return fmt.Errorf("destination %s is not empty", dest)

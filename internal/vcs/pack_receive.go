@@ -187,6 +187,13 @@ func (p *incomingPack) finishDeltas(r *repo, end int64, digest []byte) ([]byte, 
 }
 
 func (r *repo) readPack(reader io.Reader) (string, error) {
+	return r.consumePack(reader, true)
+}
+
+// HTTP, files and side-band streams have a definite end. A stateful
+// receive-pack client may keep stdin open while waiting for our report.
+// In that one case the verified pack trailer terminates the request.
+func (r *repo) consumePack(reader io.Reader, requireEOF bool) (string, error) {
 	f, err := r.tempPack()
 	if err != nil {
 		return "", err
@@ -232,7 +239,12 @@ func (r *repo) readPack(reader io.Reader) (string, error) {
 	if _, err = io.ReadFull(src, trailer[:]); err != nil {
 		return "", errPack
 	}
-	if _, err = src.ReadByte(); err != io.EOF || dst.n > maxPackBytes {
+	if requireEOF {
+		if _, err = src.ReadByte(); err != io.EOF {
+			return "", errors.New("trailing data or incomplete pack stream")
+		}
+	}
+	if src.Buffered() != 0 || dst.n > maxPackBytes {
 		return "", errors.New("trailing data or incomplete pack stream")
 	}
 	digest, err := p.checksums(end)

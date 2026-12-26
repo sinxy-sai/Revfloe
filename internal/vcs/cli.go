@@ -11,14 +11,18 @@ import (
 	"time"
 )
 
-const version = "0.5.0-dev"
+const version = "0.6.0-dev"
 
 var usage = map[string]string{
+	"upload-pack":   "[--stateless-rpc] [--advertise-refs] <bare-repository>",
+	"receive-pack":  "[--stateless-rpc] [--advertise-refs] <bare-repository>",
 	"check-attr":    "[--cached | --source revision] [-z] (-a | attr...) [--stdin | -- path...]",
 	"update-index":  "[--index-version 2|3|4 | --show-index-version | --[no-]skip-worktree | --[no-]assume-unchanged | --chmod=+x|-x] [path...]",
 	"reflog":        "[show | list | exists | write | delete | drop | expire] [options] [ref]",
 	"recover":       "[--status | --abort | --continue]",
-	"serve":         "[--port number] [--allow-push]",
+	"serve":         "[--port number] [--allow-push] [--tls-cert file --tls-key file] [--auth]",
+	"credential":    "<fill | approve | reject | capability>",
+	"ls-remote":     "[--symref] [--heads] [--tags] [--refs] [remote | repository]",
 	"restore":       "[--staged] [--worktree] [--source revision] <path...>",
 	"reset":         "[--soft | --mixed | --hard] [revision]",
 	"cherry-pick":   "<commit>",
@@ -38,7 +42,7 @@ var usage = map[string]string{
 	"checkout":      "[-b name [start] | branch | revision directory]",
 	"merge":         "[--ff-only] [-m message] <revision> | --abort",
 	"tag":           "[-a] [-m message] [name [revision]]",
-	"remote":        "[-v | add name location | get-url name]",
+	"remote":        "[-v | add name location | set-url [--push] name location | get-url [--push] name]",
 	"fetch":         "[remote]",
 	"push":          "[-u] [remote [branch]]",
 	"pull":          "[--ff-only] [remote [branch]]",
@@ -68,7 +72,8 @@ func help(out io.Writer) {
 	fmt.Fprintln(out, "Work        add  rm  status  diff  commit  check-ignore  check-attr")
 	fmt.Fprintln(out, "History     log  reflog  show  branch  switch  checkout  merge  tag")
 	fmt.Fprintln(out, "Edit        restore  reset  revert  cherry-pick  rebase  recover")
-	fmt.Fprintln(out, "Sync        fetch  pull  push  serve")
+	fmt.Fprintln(out, "Sync        ls-remote  fetch  pull  push  credential  serve")
+	fmt.Fprintln(out, "Services    upload-pack  receive-pack")
 	fmt.Fprintln(out, "Storage     count-objects  repack  gc  prune  verify-pack  pack-objects  index-pack")
 	fmt.Fprintln(out, "Inspect     ls-files  update-index  ls-tree  cat-file  hash-object  rev-parse  show-ref  merge-base  fsck")
 	fmt.Fprintln(out, "\nRun revfloe <command> --help for usage.")
@@ -86,11 +91,14 @@ func (o options) get(k, def string) string {
 
 func parseOptions(cmd string, args []string) (options, []string, error) {
 	flags := map[string]string{
+		"upload-pack":  "--stateless-rpc --advertise-refs",
+		"receive-pack": "--stateless-rpc --advertise-refs",
 		"check-attr":   "--all -a --cached --source: --stdin -z",
 		"update-index": "--index-version: --show-index-version --assume-unchanged --no-assume-unchanged --skip-worktree --no-skip-worktree --chmod:",
 		"recover":      "--status --abort --continue",
 		"reflog":       "--all --single-worktree --date: --format: --pretty: --oneline -n: --max-count: --no-abbrev --dry-run --verbose --rewrite --updateref --stale-fix --expire: --expire-unreachable:",
-		"serve":        "--port: --allow-push",
+		"serve":        "--port: --allow-push --tls-cert: --tls-key: --auth",
+		"ls-remote":    "--heads --branches -h --tags -t --refs --symref",
 		"restore":      "--staged -S --worktree -W --source: -s:", "reset": "--soft --mixed --hard",
 		"init": "--git --bare -b: --initial-branch:", "clone": "--git -b: --branch:",
 		"add": "-A --all -f --force --renormalize -N --intent-to-add --sparse", "rm": "-r --cached -f --force", "commit": "-m: --message:",
@@ -104,7 +112,7 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 		"pack-objects":  "--stdout --revs --all --delta-base-offset --window: --depth:",
 		"index-pack":    "--stdin", "branch": "--show-current -d",
 		"switch": "-c --create --detach", "checkout": "-b --detach", "merge": "--ff-only --abort -m:",
-		"tag": "-a -m:", "remote": "-v --verbose", "push": "-u --set-upstream", "pull": "--ff-only",
+		"tag": "-a -m:", "remote": "-v --verbose --push", "push": "-u --set-upstream", "pull": "--ff-only",
 		"ls-files": "--stage -s --eol -t -v -z -u --unmerged --resolve-undo", "hash-object": "-w -t: --no-filters --path:", "cat-file": "-t -s -p",
 		"ls-tree": "-r", "rev-parse": "--show-toplevel --git-dir --abbrev-ref --revfloe-type:",
 	}
@@ -176,7 +184,7 @@ func Run(args []string, out io.Writer) error {
 		return fmt.Errorf("unknown command %q", cmd)
 	}
 	invalid := fmt.Errorf("usage: revfloe %s %s", cmd, syntax)
-	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
+	if len(args) > 1 && (args[1] == "-h" && cmd != "ls-remote" || args[1] == "--help") {
 		fmt.Fprintln(out, invalid)
 		return nil
 	}
@@ -191,6 +199,21 @@ func Run(args []string, out io.Writer) error {
 		return def
 	}
 	switch cmd {
+	case "upload-pack", "receive-pack":
+		if len(a) != 1 {
+			return invalid
+		}
+		return packService(cmd, a[0], opt, os.Stdin, out)
+	case "credential":
+		if len(a) != 1 {
+			return invalid
+		}
+		return credentialCommand(a[0], os.Stdin, out)
+	case "ls-remote":
+		if len(a) > 1 {
+			return invalid
+		}
+		return lsRemote(arg(0, "origin"), opt, out)
 	case "init":
 		if len(a) > 1 || opt.has("--bare") && opt.has("--git") {
 			return invalid
@@ -272,7 +295,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		if len(a) != 0 {
 			return invalid
 		}
-		return r.serve(opt.get("--port", "9418"), opt.has("--allow-push"), out)
+		return r.serve(opt, out)
 	case "check-attr":
 		return r.checkAttr(a, opt, out)
 	case "update-index":
@@ -283,7 +306,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		}
 		a[0] = strings.ToLower(a[0])
 		switch a[0] {
-		case "user.name", "user.email", "core.autocrlf", "core.logallrefupdates", "core.eol", "core.safecrlf", "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "core.attributesfile", "index.version", "index.skiphash", "gc.auto", "gc.autopacklimit", "gc.pruneexpire":
+		case "user.name", "user.email", "core.autocrlf", "core.logallrefupdates", "core.eol", "core.safecrlf", "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "core.attributesfile", "index.version", "index.skiphash", "gc.auto", "gc.autopacklimit", "gc.pruneexpire", "protocol.version":
 		default:
 			return invalid
 		}
@@ -303,6 +326,10 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			return invalid
 		}
 		switch a[0] {
+		case "protocol.version":
+			if a[1] != "0" && a[1] != "1" && a[1] != "2" {
+				return invalid
+			}
 		case "core.eol":
 			if a[1] != "lf" && a[1] != "crlf" && a[1] != "native" {
 				return invalid
@@ -452,6 +479,12 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		}
 		fmt.Fprintln(out, id)
 	case "remote":
+		if opt.has("--push") && arg(0, "") != "set-url" && arg(0, "") != "get-url" {
+			return invalid
+		}
+		if len(a) == 3 && a[0] == "set-url" {
+			return r.setRemoteURL(a[1], a[2], opt.has("--push"))
+		}
 		if len(a) == 0 {
 			return r.remotes(out, len(opt) != 0)
 		}
@@ -459,7 +492,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			return r.addRemote(a[1], a[2])
 		}
 		if len(a) == 2 && a[0] == "get-url" {
-			loc, err := r.location(a[1])
+			loc, err := r.remoteLocation(a[1], opt.has("--push"))
 			if err == nil {
 				fmt.Fprintln(out, loc)
 			}

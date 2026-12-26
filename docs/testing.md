@@ -16,6 +16,8 @@ go vet ./...
 | [paths_test.go](../internal/vcs/paths_test.go) | NTFS 设备名、目录别名、大小写与 Unicode 规范化、父目录保护 |
 | [undo_test.go](../internal/vcs/undo_test.go) | 路径恢复、重置失败回滚、撤销和重放、换行及配置、远端默认分支 |
 | [lines_test.go](../internal/vcs/lines_test.go) | 三方文本编辑及取消合并时保留无关文件 |
+| [network_test.go](../internal/vcs/network_test.go) | OpenSSH 参数、原生 Git 双向标准流、只读 git://、v0 至 v2、推送失败、异常分包 |
+| [credential_test.go](../internal/vcs/credential_test.go) | TLS、读写权限、Basic 与 Bearer、助手读写与路径隔离、401 重试和重定向保护 |
 | [transport_test.go](../internal/vcs/transport_test.go) | Git 作为 HTTP 服务端、无 Git 运行、损坏的对象、索引和差分 |
 | [pack_stream_test.go](../internal/vcs/pack_stream_test.go) | 513 MiB 展开数据、增量传输、前向引用、薄包、截断、校验和及大偏移 |
 | [maintenance_test.go](../internal/vcs/maintenance_test.go) | 跨工具打包、保护根、保留期、锁、损坏拒绝、发布重试及 cruft 时间 |
@@ -51,7 +53,7 @@ go test ./internal/vcs -run 'TestCrash|TestRecovery|TestForeignLocks|TestFetchAl
 ## 单独排查协议
 
 ```sh
-go test ./internal/vcs -run 'TestSmartHTTP|TestRevfloeServer' -v -count=1
+go test ./internal/vcs -run 'Test(SSH|GitTransport|GitUsesRevfloeServices|SmartHTTP|RevfloeServer|ProtocolFailures|V2Stateless|SeparatePushURL|HTTP|Credential|GitCredential)' -v -count=1
 ```
 
-测试启动临时监听端口，不需要访问公网或配置 GitHub 凭据。测试仓库用独立临时目录和示例作者身份创建。通过验证时，可比较两端 `rev-parse HEAD` 的结果、检查工作区文件字节并运行 Git 严格校验。
+测试启动临时监听端口，不需要访问公网或配置 GitHub 凭据。SSH 测试将当前测试程序作为 OpenSSH 替身，由它启动本机 Git 对端，用以覆盖参数、环境、协议流和退出状态。该测试不验证加密握手。TLS 服务使用临时 CA，故意拒绝未受信任证书时会有一条握手失败日志。Git 凭据测试把合成数据保存在临时用户目录的专用文件里。测试仓库用独立临时目录和示例作者身份创建。通过验证时，可比较两端 `rev-parse HEAD` 的结果、检查工作区文件字节并运行 Git 严格校验。

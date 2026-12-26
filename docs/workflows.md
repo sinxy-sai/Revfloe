@@ -51,4 +51,4 @@ revfloe -C bob pull --ff-only
 revfloe -C central.git serve --port 9418
 ```
 
-另开终端，执行 `git clone http://127.0.0.1:9418/repo.git client` 或 `revfloe clone http://127.0.0.1:9418/repo.git client`。服务只绑定回环地址，用 Ctrl+C 结束。需要推送时可为实验裸仓库添加 `--allow-push`。服务没有登录认证，允许写入后本机其他进程也能尝试推送，不适合直接对外提供托管。
+另开终端，执行 `git clone http://127.0.0.1:9418/repo.git client` 或 `revfloe clone http://127.0.0.1:9418/repo.git client`。服务只绑定回环地址，用 Ctrl+C 结束。需要推送时可为实验裸仓库添加 `--allow-push`。此示例未启用认证，允许写入后本机其他进程也能尝试推送。使用 TLS 和独立读写令牌的步骤见[网络指南](network.md)。

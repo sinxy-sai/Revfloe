@@ -22,7 +22,11 @@
 | [pack_cmd.go](../internal/vcs/pack_cmd.go)、[maintenance.go](../internal/vcs/maintenance.go) | 对象库命令、增量与全量打包、预演和清理 |
 | [object_inventory.go](../internal/vcs/object_inventory.go)、[cruft.go](../internal/vcs/cruft.go) | 对象清单、可达性起点、维护保护和不可达对象时间戳 |
 | [remote.go](../internal/vcs/remote.go) | 对象遍历、本地传输、克隆、推送与拉取 |
-| [http.go](../internal/vcs/http.go)、[server.go](../internal/vcs/server.go) | Smart HTTP 客户端与回环服务 |
+| [endpoint.go](../internal/vcs/endpoint.go)、[ls_remote.go](../internal/vcs/ls_remote.go) | 远端地址、默认分支、引用和附注标签 |
+| [protocol.go](../internal/vcs/protocol.go)、[framing.go](../internal/vcs/framing.go) | Git v0 至 v2 协商、分包、多路复用和状态检查 |
+| [stream.go](../internal/vcs/stream.go)、[http.go](../internal/vcs/http.go) | SSH 与 git:// 连接、Smart HTTP 请求和重试 |
+| [credential.go](../internal/vcs/credential.go)、[service_auth.go](../internal/vcs/service_auth.go) | 凭据助手、认证和服务端权限 |
+| [server.go](../internal/vcs/server.go)、[server_v2.go](../internal/vcs/server_v2.go)、[stdio.go](../internal/vcs/stdio.go) | 回环服务、标准流、引用公告、上传和接收 |
 
 ## 三条执行路径
 

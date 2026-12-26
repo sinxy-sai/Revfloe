@@ -8,13 +8,19 @@
 | --- | --- |
 | `init [-b 分支] [目录]` | 创建工作仓库。`--git` 使用 .git，`--bare` 创建裸仓库 |
 | `clone [--git] [-b 分支] 源 [目录]` | 获取历史并检出指定分支，设置 origin |
-| `config 键 [值]` | 读取或设置用户身份、日志、索引及[换行与路径配置](working-tree.md) |
+| `config 键 [值]` | 读取或设置用户身份、日志、索引、`protocol.version` 及[换行与路径配置](working-tree.md) |
 | `remote [-v]` | 列出远端及地址 |
-| `remote add 名称 地址`、`remote get-url 名称` | 添加远端或显示其地址 |
+| `remote add 名称 地址`、`remote get-url [--push] 名称` | 添加远端或显示读取、推送地址 |
+| `remote set-url [--push] 名称 地址` | 修改默认地址或单独设置推送地址 |
+| `ls-remote [--symref] [--heads] [--tags] [--refs] [远端或地址]` | 查询引用，默认使用 origin。可直接给出地址，无需先克隆 |
+| `credential fill`、`approve`、`reject`、`capability` | [HTTPS 凭据协议](network.md)，fill 的标准输出可能包含密钥 |
 | `fetch [远端]` | 下载对象并更新远端跟踪引用 |
 | `pull [--ff-only] [远端 [分支]]` | 获取后合并，指定 --ff-only 时拒绝分叉 |
 | `push [-u] [远端 [分支]]` | 推送同名分支。-u 记录上游 |
-| `serve [--port 端口] [--allow-push]` | 在本机通过 HTTP 提供单个裸仓库，默认只读 |
+| `serve [--port 端口] [--allow-push] [--tls-cert 文件 --tls-key 文件] [--auth]` | 在本机提供单个裸仓库，默认只读。令牌认证要求 TLS |
+| `upload-pack`、`receive-pack` | 在标准流中为授权调用方提供指定裸仓库的读取或写入，支持 --advertise-refs 和 --stateless-rpc |
+
+SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](network.md)。
 
 ## 工作区与索引
 
