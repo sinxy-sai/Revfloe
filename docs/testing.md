@@ -16,6 +16,8 @@ go vet ./...
 | [paths_test.go](../internal/vcs/paths_test.go) | NTFS 设备名、目录别名、大小写与 Unicode 规范化、父目录保护 |
 | [undo_test.go](../internal/vcs/undo_test.go) | 路径恢复、重置失败回滚、撤销和重放、换行及配置、远端默认分支 |
 | [lines_test.go](../internal/vcs/lines_test.go) | 三方文本编辑及取消合并时保留无关文件 |
+| [merge_compat_test.go](../internal/vcs/merge_compat_test.go) | 文件改名、局部冲突与重建、可执行位、递归合并基、Git 对照与变基结果树 |
+| [rebase_test.go](../internal/vcs/rebase_test.go) | 连续冲突、跳过与中止、事务恢复、并发移动分支、交互计划、编辑器和自动折叠 |
 | [network_test.go](../internal/vcs/network_test.go) | OpenSSH 参数、原生 Git 双向标准流、只读 git://、v0 至 v2、推送失败、异常分包 |
 | [credential_test.go](../internal/vcs/credential_test.go) | TLS、读写权限、Basic 与 Bearer、助手读写与路径隔离、401 重试和重定向保护 |
 | [transport_test.go](../internal/vcs/transport_test.go) | Git 作为 HTTP 服务端、无 Git 运行、损坏的对象、索引和差分 |
@@ -33,6 +35,14 @@ go test ./internal/vcs -run 'Test(Index|GitSplit|GitSparse|ResolveUndo|Attribute
 ```
 
 在 Windows 和 Linux 各跑一遍。两端使用各自的临时文件系统。测试在 Windows 上检查大小写别名，在 Linux 上同时创建大小写不同的路径。若 Windows 账户没有创建符号链接的权限，父目录链接检查可在 Linux 上执行。
+
+## 单独验证合并与变基
+
+```sh
+go test ./internal/vcs -run 'Test(Rename|Merge|TextGroups|ReviewOneResolution|ResolveUndo|Rebase|InteractiveRebase|Replay|AbortKeeps)' -count=1 -v
+```
+
+测试在临时仓库创建分叉，比较 Git 与 Revfloe 的改名、冲突阶段和跨改名重放后的树。编辑器测试通过子进程改写临时计划和提交说明。恢复用例在写入变基进度或索引后中断，分别验证回滚和继续。
 
 ## 单独验证 Pack 和清理
 

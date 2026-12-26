@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const version = "0.6.0-dev"
+const version = "0.7.0-dev"
 
 var usage = map[string]string{
 	"upload-pack":   "[--stateless-rpc] [--advertise-refs] <bare-repository>",
@@ -23,24 +23,25 @@ var usage = map[string]string{
 	"serve":         "[--port number] [--allow-push] [--tls-cert file --tls-key file] [--auth]",
 	"credential":    "<fill | approve | reject | capability>",
 	"ls-remote":     "[--symref] [--heads] [--tags] [--refs] [remote | repository]",
-	"restore":       "[--staged] [--worktree] [--source revision] <path...>",
+	"restore":       "[--staged] [--worktree] [--source revision | --ours | --theirs | --merge [--conflict style]] <path...>",
 	"reset":         "[--soft | --mixed | --hard] [revision]",
 	"cherry-pick":   "<commit>",
 	"revert":        "<commit>",
-	"rebase":        "<upstream>",
+	"rebase":        "[-i | --interactive] [--todo file] [--autosquash] [--onto commit] [<upstream> | --root] | --continue | --skip | --abort | --quit | --edit-todo | --show-current-patch",
 	"config":        "<key> [value]",
 	"init":          "[--git | --bare] [-b branch] [directory]",
 	"clone":         "[--git] [-b branch] <repository> [directory]",
 	"add":           "[-A | -N | --renormalize] [-f] [--sparse] [path...]",
 	"rm":            "[-r] [--cached] [-f] <path...>",
-	"commit":        "-m <message>",
-	"status":        "[-s | --short | --porcelain]",
-	"diff":          "[--cached | --staged] [--name-only]",
+	"commit":        "[-m <message>] [--amend [--no-edit]]",
+	"mv":            "<source> <destination>",
+	"status":        "[-s | --short | --porcelain] [--find-renames[=n%] | --no-renames]",
+	"diff":          "[--cached] [--name-only | --name-status | --check] [-M[n%] | --no-renames] [--base | --ours | --theirs] [revision [revision]] [-- paths...]",
 	"log":           "[-g] [--oneline] [-n count] [revision]",
 	"branch":        "[--show-current | -d name | name [start]]",
 	"switch":        "[-c name [start] | --detach revision | branch]",
-	"checkout":      "[-b name [start] | branch | revision directory]",
-	"merge":         "[--ff-only] [-m message] <revision> | --abort",
+	"checkout":      "[-b name [start] | branch | revision directory | --ours | --theirs | -m] [-- paths...]",
+	"merge":         "[--ff-only | --no-ff] [--no-commit] [-X option] [-m message] <revision> | --continue | --abort | --quit",
 	"tag":           "[-a] [-m message] [name [revision]]",
 	"remote":        "[-v | add name location | set-url [--push] name location | get-url [--push] name]",
 	"fetch":         "[remote]",
@@ -53,7 +54,7 @@ var usage = map[string]string{
 	"rev-parse":     "[--show-toplevel | --git-dir | --abbrev-ref HEAD | revision]",
 	"show-ref":      "",
 	"check-ignore":  "<path...>",
-	"merge-base":    "<revision> <revision>",
+	"merge-base":    "[--all] <revision> <revision>",
 	"fsck":          "[--no-reflogs] [--full]",
 	"count-objects": "[-v] [-H]",
 	"verify-pack":   "[-v] [pack.idx...]",
@@ -69,7 +70,7 @@ func help(out io.Writer) {
 	fmt.Fprintln(out, "Revfloe", version, "— distributed version control")
 	fmt.Fprintln(out, "Usage: revfloe [-C directory] <command> [options]")
 	fmt.Fprintln(out, "\nStart       init  clone  remote  config")
-	fmt.Fprintln(out, "Work        add  rm  status  diff  commit  check-ignore  check-attr")
+	fmt.Fprintln(out, "Work        add  mv  rm  status  diff  commit  check-ignore  check-attr")
 	fmt.Fprintln(out, "History     log  reflog  show  branch  switch  checkout  merge  tag")
 	fmt.Fprintln(out, "Edit        restore  reset  revert  cherry-pick  rebase  recover")
 	fmt.Fprintln(out, "Sync        ls-remote  fetch  pull  push  credential  serve")
@@ -99,10 +100,10 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 		"reflog":       "--all --single-worktree --date: --format: --pretty: --oneline -n: --max-count: --no-abbrev --dry-run --verbose --rewrite --updateref --stale-fix --expire: --expire-unreachable:",
 		"serve":        "--port: --allow-push --tls-cert: --tls-key: --auth",
 		"ls-remote":    "--heads --branches -h --tags -t --refs --symref",
-		"restore":      "--staged -S --worktree -W --source: -s:", "reset": "--soft --mixed --hard",
+		"restore":      "--staged -S --worktree -W --source: -s: --ours --theirs --merge -m --conflict:", "reset": "--soft --mixed --hard",
 		"init": "--git --bare -b: --initial-branch:", "clone": "--git -b: --branch:",
-		"add": "-A --all -f --force --renormalize -N --intent-to-add --sparse", "rm": "-r --cached -f --force", "commit": "-m: --message:",
-		"status": "-s --short --porcelain", "diff": "--cached --staged --name-only",
+		"add": "-A --all -f --force --renormalize -N --intent-to-add --sparse", "rm": "-r --cached -f --force", "commit": "-m: --message: --amend --no-edit", "rebase": "-i --interactive --todo: --onto: --root --autosquash --no-autosquash -X: --strategy-option: --continue --abort --skip --quit --edit-todo --show-current-patch",
+		"status": "-s --short --porcelain --renames --no-renames --find-renames", "diff": "--cached --staged --name-only --name-status --check --find-renames --no-renames --base --ours --theirs",
 		"log": "--oneline -n: --max-count: -g --walk-reflogs", "fsck": "--no-reflogs --full",
 		"count-objects": "-v --verbose -H --human-readable -vH",
 		"verify-pack":   "-v --verbose",
@@ -111,7 +112,7 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 		"gc":            "--prune: --no-prune --aggressive --auto --dry-run -n",
 		"pack-objects":  "--stdout --revs --all --delta-base-offset --window: --depth:",
 		"index-pack":    "--stdin", "branch": "--show-current -d",
-		"switch": "-c --create --detach", "checkout": "-b --detach", "merge": "--ff-only --abort -m:",
+		"switch": "-c --create --detach", "checkout": "-b --detach --ours --theirs --merge -m --conflict:", "merge": "--ff-only --no-ff --no-commit --continue --abort --quit --allow-unrelated-histories -X: --strategy-option: -m: --message:", "merge-base": "--all -a",
 		"tag": "-a -m:", "remote": "-v --verbose --push", "push": "-u --set-upstream", "pull": "--ff-only",
 		"ls-files": "--stage -s --eol -t -v -z -u --unmerged --resolve-undo", "hash-object": "-w -t: --no-filters --path:", "cat-file": "-t -s -p",
 		"ls-tree": "-r", "rev-parse": "--show-toplevel --git-dir --abbrev-ref --revfloe-type:",
@@ -128,7 +129,7 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 	for i := 0; i < len(args); i++ {
 		token := args[i]
 		if token == "--" {
-			if cmd == "check-attr" {
+			if cmd == "check-attr" || cmd == "diff" {
 				opts["--"] = strconv.Itoa(len(argsOut))
 			}
 			argsOut = append(argsOut, args[i+1:]...)
@@ -137,6 +138,23 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 		if !strings.HasPrefix(token, "-") || token == "-" {
 			argsOut = append(argsOut, token)
 			continue
+		}
+		if (cmd == "merge" || cmd == "rebase") && strings.HasPrefix(token, "-X") && len(token) > 2 && token[2] != '=' {
+			token = "-X=" + token[2:]
+		}
+		if cmd == "diff" || cmd == "status" {
+			if token == "--renames" {
+				token = "--find-renames"
+			}
+			if strings.HasPrefix(token, "-M") {
+				token = "--find-renames=" + strings.TrimPrefix(strings.TrimPrefix(token, "-M"), "=")
+			}
+			if token == "--find-renames" || strings.HasPrefix(token, "--find-renames=") {
+				delete(opts, "--no-renames")
+				_, v, _ := strings.Cut(token, "=")
+				opts["--find-renames"] = v
+				continue
+			}
 		}
 		flag, v, inline := strings.Cut(token, "=")
 		needs, ok := allowed[flag]
@@ -240,7 +258,7 @@ func Run(args []string, out io.Writer) error {
 	}
 	if r.bare {
 		switch cmd {
-		case "restore", "reset", "revert", "cherry-pick", "rebase", "add", "rm", "diff", "status", "switch", "checkout", "merge", "pull", "commit", "ls-files", "update-index", "check-ignore":
+		case "restore", "reset", "revert", "cherry-pick", "rebase", "add", "mv", "rm", "diff", "status", "switch", "checkout", "merge", "pull", "commit", "ls-files", "update-index", "check-ignore":
 			return errors.New("a worktree is required")
 		}
 	}
@@ -253,16 +271,32 @@ func Run(args []string, out io.Writer) error {
 	execute := func(out io.Writer) error { return r.execute(cmd, opt, a, out, invalid) }
 	mutating := false
 	switch cmd {
-	case "commit", "add", "rm", "reset", "switch", "restore", "cherry-pick", "rebase", "revert", "merge":
+	case "commit", "add", "mv", "rm", "reset", "switch", "restore", "cherry-pick", "rebase", "revert", "merge":
 		mutating = true
 	case "update-index":
 		mutating = !opt.has("--show-index-version")
 	case "branch", "tag":
 		mutating = len(a) > 0
 	case "checkout":
-		mutating = len(a) != 2 || opt.has("-b")
+		mutating = len(a) != 2 || opt.has("-b") || conflictChoice(opt)
 	case "reflog":
 		mutating = isLogMutation(arg(0, ""))
+	}
+	if mutating || cmd == "pull" {
+		if exists(r.file("rebase-merge")) || exists(r.file("rebase-apply")) || exists(r.file("sequencer")) {
+			return errors.New("another Git history operation is in progress")
+		}
+		if exists(r.file(replayFile)) {
+			switch cmd {
+			case "rebase", "add", "mv", "rm", "restore", "update-index", "commit":
+			case "checkout":
+				if !conflictChoice(opt) {
+					return errors.New("rebase in progress")
+				}
+			default:
+				return errors.New("rebase in progress. Run rebase --continue or rebase --abort")
+			}
+		}
 	}
 	if !mutating {
 		return execute(out)
@@ -306,7 +340,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		}
 		a[0] = strings.ToLower(a[0])
 		switch a[0] {
-		case "user.name", "user.email", "core.autocrlf", "core.logallrefupdates", "core.eol", "core.safecrlf", "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "core.attributesfile", "index.version", "index.skiphash", "gc.auto", "gc.autopacklimit", "gc.pruneexpire", "protocol.version":
+		case "user.name", "user.email", "core.autocrlf", "core.logallrefupdates", "core.eol", "core.safecrlf", "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "core.attributesfile", "index.version", "index.skiphash", "gc.auto", "gc.autopacklimit", "gc.pruneexpire", "protocol.version", "merge.conflictstyle", "rebase.autosquash", "merge.renames", "diff.renames", "status.renames", "diff.renamelimit", "merge.renamelimit":
 		default:
 			return invalid
 		}
@@ -326,6 +360,18 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			return invalid
 		}
 		switch a[0] {
+		case "merge.conflictstyle":
+			if a[1] != "merge" && a[1] != "diff3" && a[1] != "zdiff3" {
+				return invalid
+			}
+		case "rebase.autosquash", "merge.renames", "diff.renames", "status.renames":
+			if a[1] != "true" && a[1] != "false" {
+				return invalid
+			}
+		case "merge.renamelimit", "diff.renamelimit":
+			if n, e := strconv.Atoi(a[1]); e != nil || n < 1 {
+				return invalid
+			}
 		case "protocol.version":
 			if a[1] != "0" && a[1] != "1" && a[1] != "2" {
 				return invalid
@@ -365,6 +411,9 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		if len(a) == 0 {
 			return invalid
 		}
+		if conflictChoice(opt) {
+			return r.restoreStages(a, opt)
+		}
 		staged := opt.has("--staged") || opt.has("-S")
 		return r.restore(a, opt.get("--source", opt["-s"]), staged, !staged || opt.has("--worktree") || opt.has("-W"))
 	case "reset":
@@ -372,7 +421,9 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			return invalid
 		}
 		return r.reset(arg(0, "HEAD"), opt.has("--soft"), opt.has("--hard"))
-	case "revert", "cherry-pick", "rebase":
+	case "rebase":
+		return r.rebase(a, opt, out)
+	case "revert", "cherry-pick":
 		if len(a) != 1 {
 			return invalid
 		}
@@ -390,21 +441,49 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			return invalid
 		}
 		return r.remove(a, opt.has("--cached"), opt.has("-r"), opt.has("-f") || opt.has("--force"))
+	case "mv":
+		if len(a) != 2 {
+			return invalid
+		}
+		return r.moveFile(a[0], a[1])
 	case "status":
 		if len(a) > 0 {
 			return invalid
 		}
-		return r.status(out, len(opt) > 0)
+		return r.status(out, opt)
 	case "commit":
 		if len(a) != 0 {
 			return invalid
 		}
-		return r.commitIndex(opt.get("-m", opt["--message"]), out)
-	case "diff":
-		if len(a) > 0 {
+		message := opt.get("-m", opt["--message"])
+		if opt.has("--amend") {
+			return r.amend(message, out)
+		}
+		if opt.has("--no-edit") && !exists(r.file("MERGE_HEAD")) {
 			return invalid
 		}
-		return r.diff(out, opt.has("--cached") || opt.has("--staged"), opt.has("--name-only"))
+		if exists(r.file(replayFile)) {
+			s, err := r.resumeState()
+			if err != nil {
+				return err
+			}
+			if s.Phase == "conflict" {
+				return errors.New("finish the resolution with rebase --continue")
+			}
+			if err = r.commitIndex(message, out); err != nil {
+				return err
+			}
+			head, err := r.watch("HEAD", false)
+			if err != nil {
+				return err
+			}
+			s.Head = strings.TrimSpace(string(head.After.data))
+			s.Applied++
+			return r.saveRebase(s)
+		}
+		return r.commitIndex(message, out)
+	case "diff":
+		return r.diff(out, opt, a)
 	case "check-ignore":
 		cache := ignoreRules{}
 		for _, p := range a {
@@ -432,6 +511,9 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		}
 		return r.branch(a[0], arg(1, ""), opt.has("-d"))
 	case "switch", "checkout":
+		if conflictChoice(opt) {
+			return r.restoreStages(a, opt)
+		}
 		if len(a) < 1 || len(a) > 2 {
 			return invalid
 		}
@@ -444,6 +526,24 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		}
 		return r.switchBranch(a[0], arg(1, ""), create, opt.has("--detach"))
 	case "merge":
+		if opt.has("--quit") {
+			if len(a) != 0 || len(opt) != 1 {
+				return invalid
+			}
+			if !exists(r.file("MERGE_HEAD")) || !exists(r.file("REVFLOE_MERGE")) {
+				return errors.New("no Revfloe merge in progress")
+			}
+			return r.clearMerge()
+		}
+		if opt.has("--continue") {
+			if len(a) != 0 || len(opt) != 1 {
+				return invalid
+			}
+			if !exists(r.file("MERGE_HEAD")) {
+				return errors.New("no merge in progress")
+			}
+			return r.commitIndex("", out)
+		}
 		if opt.has("--abort") {
 			if len(a) > 0 || len(opt) > 1 {
 				return invalid
@@ -457,7 +557,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		if err != nil {
 			return err
 		}
-		return r.merge(id, a[0], opt["-m"], opt.has("--ff-only"), out)
+		return r.merge(id, a[0], opt, out)
 	case "merge-base":
 		if len(a) != 2 {
 			return invalid
@@ -470,14 +570,28 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		if err != nil {
 			return err
 		}
-		id, err := r.base(left, right)
+		left, err = r.peel(left, "commit")
 		if err != nil {
 			return err
 		}
-		if id == "" {
-			return errors.New("no common ancestor")
+		right, err = r.peel(right, "commit")
+		if err != nil {
+			return err
 		}
-		fmt.Fprintln(out, id)
+		bases, err := r.bestBases([]string{left}, right)
+		if err != nil {
+			return err
+		}
+		if len(bases) > 0 {
+			for _, id := range bases {
+				fmt.Fprintln(out, id)
+				if len(opt) == 0 {
+					break
+				}
+			}
+			return nil
+		}
+		return errors.New("no common ancestor")
 	case "remote":
 		if opt.has("--push") && arg(0, "") != "set-url" && arg(0, "") != "get-url" {
 			return invalid
@@ -523,7 +637,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			if err != nil {
 				return err
 			}
-			return r.mutate("pull", func() error { return r.merge(id, tracking, "", opt.has("--ff-only"), out) })
+			return r.mutate("pull", func() error { return r.merge(id, tracking, opt, out) })
 		}
 	case "ls-files":
 		return r.listFiles(opt, a, out)
@@ -692,6 +806,10 @@ func (r *repo) inspect(cmd string, args []string, opt options, out io.Writer) er
 		name = args[len(args)-1]
 	}
 	name, filename, hasFile := strings.Cut(name, ":")
+	if name == "" && hasFile {
+		name = ":" + filename
+		hasFile = false
+	}
 	id, err := r.resolve(name)
 	if err != nil {
 		return err

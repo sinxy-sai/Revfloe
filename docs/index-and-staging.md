@@ -52,7 +52,7 @@ Git 的拆分索引会从 `sharedindex.*` 合并基础条目和增删改记录�
 
 新增或删除冲突可能缺少某一阶段。仍有未合并条目时，提交会被拒绝。编辑后重新 `add` 生成阶段 0，确认应删除的路径可以用 `rm` 解决。
 
-`ls-files -u` 只显示未解决的阶段。解决后 `ls-files --resolve-undo` 可查看索引保留的原始阶段，原生 Git 可以用这些记录重建冲突。运行 `git checkout -m -- 文件` 会覆盖该路径，请先保留手动解决的内容。
+`ls-files -u` 只显示未解决的阶段。解决后 `ls-files --resolve-undo` 可查看索引保留的原始阶段，Revfloe 和 Git 都可以用这些记录重建冲突。`revfloe restore --merge -- 文件` 会恢复未合并阶段并覆盖工作区文件，请先保留手动解决的内容。见[按路径解决冲突](merge-rebase.md)。
 
 ## 更新保护
 

@@ -106,12 +106,15 @@ func TestReplay(t *testing.T) {
 	other := recordFile(t, dir, "base", "other")
 	runAt(t, dir, "switch", "main")
 	head := recordFile(t, dir, "base", "local")
-	for _, cmd := range []string{"rebase", "cherry-pick"} {
-		reject(t, dir, cmd, other)
-		equal(t, contents(t, dir, "base"), "local")
-		equal(t, runAt(t, dir, "rev-parse", "HEAD"), head)
-		equal(t, runAt(t, dir, "status", "-s"), "")
-	}
+	reject(t, dir, "rebase", other)
+	equal(t, runAt(t, dir, "status", "-s"), "UU base")
+	equal(t, runAt(t, dir, "rev-parse", "main"), head)
+	equal(t, runAt(t, dir, "rev-parse", "REBASE_HEAD"), head)
+	runAt(t, dir, "rebase", "--abort")
+	reject(t, dir, "cherry-pick", other)
+	equal(t, contents(t, dir, "base"), "local")
+	equal(t, runAt(t, dir, "rev-parse", "HEAD"), head)
+	equal(t, runAt(t, dir, "status", "-s"), "")
 	git(t, dir, "fsck", "--strict")
 }
 

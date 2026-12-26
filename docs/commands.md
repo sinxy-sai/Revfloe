@@ -33,9 +33,13 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `update-index 选项 路径...` | 修改 `--[no-]skip-worktree`、`--[no-]assume-unchanged`、`--chmod=+x` 或 `--chmod=-x`，详见[暂存区](index-and-staging.md) |
 | `rm [-r] [--cached] [-f] 路径...` | 删除跟踪项，--cached 保留磁盘文件 |
 | `check-ignore 路径...` | 显示命中忽略规则的路径 |
-| `status [-s]` | 显示暂存、未暂存、冲突和未跟踪路径 |
-| `diff [--cached] [--name-only]` | 默认比较索引和磁盘，--cached 比较 HEAD 和索引 |
-| `commit -m 消息` | 用暂存快照生成提交 |
+| `mv 源 目标` | 移动已跟踪的普通文件并更新索引，先暂存文件上的修改 |
+| `status [-s] [-M]` | 显示暂存、未暂存、冲突和未跟踪路径。用 `--no-renames` 分开显示删除和新增 |
+| `diff [--cached] [修订] [-- 路径...]` | 默认比较索引和工作区，加 `--cached` 比较 HEAD 和索引。可选 `--name-only`、`--name-status` 或 `--check` |
+| `diff [-M百分比] 修订 修订 [-- 路径...]` | 比较两份历史快照，使用 `-M90%` 调整改名阈值 |
+| `diff --ours -- 路径...` | 比较工作区文件与冲突阶段，也可用 `--base` 或 `--theirs` |
+| `commit -m 消息`、`commit --amend [--no-edit]` | 提交暂存快照或改写最近一次提交，用 `--amend -m 消息` 替换说明 |
+| `restore --ours -- 路径...` | 还原本方文件。可改用 `--theirs` 选择另一方，或用 `--merge --conflict=diff3` 重建冲突。也支持 `checkout` |
 | `restore [--source 修订] [--staged] [--worktree] 路径...` | 恢复选定的暂存项或磁盘文件 |
 
 ## 分支与历史
@@ -46,14 +50,18 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `switch 分支`、`switch -c 新分支 [起点]`、`switch --detach 修订` | 切换、创建或分离 HEAD。`switch -` 返回上次检出位置 |
 | `checkout 分支`、`checkout -b 新分支 [起点]` | 切换或创建分支 |
 | `checkout 修订 空目录` | 导出普通文件快照 |
-| `merge [--ff-only] [-m 消息] 修订`、`merge --abort` | 合并或取消由 Revfloe 发起的冲突合并 |
-| `merge-base 修订 修订` | 查询唯一的最佳共同祖先 |
-| `rebase 上游`、`cherry-pick 提交` | 重放线性历史或单个提交 |
+| `merge [--ff-only] [-m 消息] 修订` | 另支持 `--no-ff`、`--no-commit`、`--allow-unrelated-histories` 和 `-X 选项` |
+| `merge --continue`、`--abort`、`--quit` | 完成合并、还原合并前的状态或仅清除操作记录 |
+| `merge-base [--all] 修订 修订` | 查询一个或全部最佳共同祖先 |
+| `rebase [-i] [--autosquash] [--onto 起点] 上游` | 重放线性历史。可用 `--root` 代替上游，用 `--todo 文件` 载入计划 |
+| `rebase --continue`、`--skip`、`--abort`、`--quit` | 继续、跳过冲突提交、还原起始状态或保留当前进度并退出 |
+| `rebase --edit-todo`、`rebase --show-current-patch` | 修改待执行的步骤或查看当前原始补丁，见[合并与变基](merge-rebase.md) |
+| `cherry-pick 提交` | 重放单个提交 |
 | `reset [模式] [修订]` | 支持 --soft、--mixed（默认）、--hard |
 | `revert 提交` | 创建一次反向提交 |
 | `tag [名称 [修订]]` | 列出或创建标签，-a -m 消息创建附注标签 |
 | `log [--oneline] [-n 数量] [修订]` | 遍历提交图 |
-| `show [修订[:路径]]` | 输出原始对象内容 |
+| `show [修订[:路径]]`、`show :2:路径` | 输出原始对象内容或指定索引阶段的版本 |
 
 ## 引用日志与事务
 

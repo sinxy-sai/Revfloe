@@ -15,7 +15,7 @@
 
 Revfloe 可以直接打开普通的 Git SHA-1 仓库。在本地创建分支、提交和合并，联网后可通过 SSH 或 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和 Git 协议均由 Go 实现。SSH 使用系统 OpenSSH，HTTPS 可使用已有的 Git 凭据助手。
 
-**0.6.0-dev** 加入 [SSH、HTTPS 认证与 Git 协议 v2](docs/network.md)，支持在克隆前查看远端引用，也能为本地服务分别设置读取和推送权限。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
+**0.7.0-dev** 可以把修改合并到改名后的文件，查看冲突的三个版本，或用 `rebase -i` 整理提交。遇到冲突可以暂停、继续或中止。见[合并与变基指南](docs/merge-rebase.md)。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
 
 ## 安装
 
@@ -95,14 +95,15 @@ revfloe gc --dry-run
 | --- | --- | --- |
 | 重置或变基已经完成，想找回旧提交 | `revfloe reflog` | 核对提交 ID 后创建保护分支 |
 | 程序报告有未完成的事务 | `revfloe recover --status` | `revfloe recover` 回滚，或 `revfloe recover --continue` 完成操作 |
-| 合并产生内容冲突 | `revfloe status` | 解决后暂存并提交，或 `revfloe merge --abort` |
+| 合并出现冲突 | `revfloe ls-files -u` | 解决并暂存后运行 `revfloe merge --continue`，或用 `revfloe merge --abort` 放弃 |
+| 变基在某个提交上发生冲突 | `revfloe rebase --show-current-patch` | 解决并暂存后运行 `revfloe rebase --continue`，或用 `revfloe rebase --abort` 回到原分支 |
 
 恢复会先检查备份和目标文件。如果同一路径在中断后又被编辑，操作会停止。先保留新内容，按照[恢复指南](docs/recovery.md)排查。不要删除事务目录或来源不明的锁文件。
 
 ## 协作与兼容范围
 
-- 本地支持分支、标签、差异、三方合并、线性变基、挑选提交和撤销。
-- `clone`、`fetch`、`pull` 和 `push` 可通过本地路径、`file://`、SSH 和 Git Smart HTTP 使用。另支持只读 `git://`。`serve` 默认仅在本机提供只读服务，可选 TLS 和令牌认证。
+- 本地支持分支、标签、差异、重命名检测、三方合并、交互式线性变基、挑选提交和撤销。
+- `clone`、`fetch`、`pull` 和 `push` 可通过本地路径、`file://`、SSH 和 [Git Smart HTTP](docs/network.md) 使用。另支持只读 `git://`。`serve` 默认仅在本机提供只读服务，可选 TLS 和令牌认证。
 - 当前支持 SHA-1 仓库、松散对象和 Git 打包对象。Git 的拆分索引和稀疏索引在 Revfloe 首次改写时会展开为[独立索引](docs/index-and-staging.md)。SHA-256 仓库、子模块、LFS、链接工作树和外部属性过滤器尚未支持。
 
 查看[两份工作副本的协作示例](docs/workflows.md)、[已知限制](docs/limitations.md)和[完整文档目录](docs/index.md)。

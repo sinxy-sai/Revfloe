@@ -10,6 +10,7 @@
 | ` M file` | 工作区有未暂存的修改 |
 | `MM file` | 文件已暂存，随后又修改 |
 | `D  file` | 删除已暂存 |
+| `R  old -> new` | 已暂存的[文件改名](merge-rebase.md) |
 | `?? file` | 未跟踪文件 |
 | ` A file` | 已登记添加意向，文件内容尚未暂存 |
 | `UU file`、`AA file`、`UD file` | 双方修改、双方新增、对方删除等合并冲突 |

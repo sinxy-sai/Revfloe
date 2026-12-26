@@ -68,7 +68,11 @@ func sshCommand() ([]string, error) {
 		}
 		return []string{"ssh"}, nil
 	}
-	err := errors.New("expected an OpenSSH executable and literal arguments in GIT_SSH_COMMAND")
+	return literalArgs(raw)
+}
+
+func literalArgs(raw string) ([]string, error) {
+	err := errors.New("expected an executable and literal arguments")
 	var words []string
 	var word strings.Builder
 	var quote rune

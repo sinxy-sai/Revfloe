@@ -18,6 +18,8 @@ import (
 // decrypted side of an SSH connection. Git itself handles the other end.
 func TestMain(m *testing.M) {
 	switch os.Getenv("REVFLOE_TEST_PROCESS") {
+	case "editor":
+		testEditor()
 	case "stdio":
 		if err := Run(os.Args[1:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)

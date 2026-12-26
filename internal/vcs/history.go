@@ -1,7 +1,6 @@
 package vcs
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -35,19 +34,33 @@ func (r *repo) ancestors(tip string) (map[string]int, error) {
 }
 
 func (r *repo) base(a, b string) (string, error) {
-	left, err := r.ancestors(a)
-	if err != nil {
+	bases, err := r.bestBases([]string{a}, b)
+	if err != nil || len(bases) == 0 {
 		return "", err
+	}
+	return bases[0], nil
+}
+
+func (r *repo) bestBases(tips []string, b string) ([]string, error) {
+	left := map[string]int{}
+	for _, tip := range tips {
+		set, err := r.ancestors(tip)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(left, set)
 	}
 	right, err := r.ancestors(b)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if _, ok := left[b]; ok {
-		return b, nil
+		return []string{b}, nil
 	}
-	if _, ok := right[a]; ok {
-		return a, nil
+	if len(tips) == 1 {
+		if _, ok := right[tips[0]]; ok {
+			return tips, nil
+		}
 	}
 	// Every parent of a common ancestor is also common. Exclude all
 	// dominated candidates before selecting a merge base.
@@ -58,22 +71,19 @@ func (r *repo) base(a, b string) (string, error) {
 		}
 		c, err := r.getCommit(id)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		for _, p := range c.parents {
 			older[p] = true
 		}
 	}
-	best := ""
+	best := map[string]bool{}
 	for id := range left {
 		if _, ok := right[id]; ok && !older[id] {
-			if best != "" {
-				return "", errors.New("multiple merge bases; criss-cross merge unsupported")
-			}
-			best = id
+			best[id] = true
 		}
 	}
-	return best, nil
+	return keys(best), nil
 }
 
 func (r *repo) commitIndex(message string, w io.Writer) error {
@@ -96,6 +106,16 @@ func (r *repo) commitIndex(message string, w io.Writer) error {
 	parents := []string{tip}
 	merging := exists(r.file("MERGE_HEAD"))
 	if merging {
+		if exists(r.file("REVFLOE_MERGE")) {
+			c, err := r.watch("REVFLOE_MERGE", false)
+			if err != nil {
+				return err
+			}
+			expected, _, _ := strings.Cut(string(c.Before.data), "\n")
+			if expected != tip {
+				return errors.New("HEAD changed during merge")
+			}
+		}
 		raw, err := os.ReadFile(r.file("MERGE_HEAD"))
 		if err != nil {
 			return err
@@ -433,100 +453,18 @@ func (r *repo) branch(name, start string, remove bool) error {
 	return r.update(ref, "", id, "branch: Created from "+branchSource(start))
 }
 
-func (r *repo) mergeFile(base, a, b entry, label, driver string) (entry, bool, error) {
-	if driver == "-" || driver == "=binary" {
-		if a.id == "" {
-			return b, false, nil
-		}
-		return a, false, nil
+func (r *repo) merge(other, label string, opt options, w io.Writer) error {
+	if exists(r.file("MERGE_HEAD")) {
+		return errors.New("merge already in progress")
 	}
-	var content [3][]byte
-	for i, e := range []entry{base, a, b} {
-		if e.id == "" {
-			continue
-		}
-		o, err := r.read(e.id)
-		if err != nil {
-			return entry{}, false, err
-		}
-		if o.kind != "blob" {
-			return entry{}, false, errors.New("unsupported merge entry")
-		}
-		if bytes.IndexByte(o.data, 0) >= 0 {
-			if a.id != "" {
-				return a, false, nil
-			}
-			return b, false, nil
-		}
-		content[i] = o.data
+	message, ffOnly := opt.get("-m", opt["--message"]), opt.has("--ff-only")
+	if ffOnly && opt.has("--no-ff") {
+		return errors.New("incompatible fast-forward options")
 	}
-	merged, ok := mergeLines(content[0], content[1], content[2])
-	ok = ok && a.id != "" && b.id != "" && a.mode == b.mode
-	if !ok {
-		var buf bytes.Buffer
-		fmt.Fprintln(&buf, "<<<<<<< HEAD")
-		for i, side := range content[1:] {
-			if i == 1 {
-				fmt.Fprintln(&buf, "=======")
-			}
-			buf.Write(side)
-			if len(side) > 0 && side[len(side)-1] != '\n' {
-				buf.WriteByte('\n')
-			}
-		}
-		fmt.Fprintln(&buf, ">>>>>>>", label)
-		merged = buf.Bytes()
+	cfg, err := r.mergeSettings(label, opt)
+	if err != nil {
+		return err
 	}
-	id, err := r.put(object{"blob", merged})
-	mode := a.mode
-	if mode == 0 {
-		mode = b.mode
-	}
-	return entry{mode, id}, ok, err
-}
-
-func (r *repo) mergeSnapshots(common, original, target snapshot, label string) (snapshot, map[string][]record, error) {
-	var err error
-	files := snapshot{}
-	conflicts := map[string][]record{}
-	source := r.attributesFor(original, fromTree)
-	union := maps.Clone(common)
-	maps.Copy(union, original)
-	maps.Copy(union, target)
-	for _, name := range keys(union) {
-		x, a, b := common[name], original[name], target[name]
-		var e entry
-		switch {
-		case a == b || x == b:
-			e = a
-		case x == a:
-			e = b
-		default:
-			var clean bool
-			attrs, attrErr := source.collect(name)
-			if attrErr != nil {
-				return nil, nil, attrErr
-			}
-			e, clean, err = r.mergeFile(x, a, b, label, attrs["merge"])
-			if err != nil {
-				return nil, nil, err
-			}
-			if !clean {
-				for i, item := range []entry{x, a, b} {
-					if item.id != "" {
-						conflicts[name] = append(conflicts[name], record{entry: item, stage: i + 1})
-					}
-				}
-			}
-		}
-		if e.id != "" {
-			files[name] = e
-		}
-	}
-	return files, conflicts, nil
-}
-
-func (r *repo) merge(other, label, message string, ffOnly bool, w io.Writer) error {
 	ref, tip, err := r.head()
 	if err != nil {
 		return err
@@ -543,44 +481,51 @@ func (r *repo) merge(other, label, message string, ffOnly bool, w io.Writer) err
 	if err != nil {
 		return err
 	}
-	base, err := r.base(tip, other)
+	bases, err := r.bestBases([]string{tip}, other)
 	if err != nil {
 		return err
+	}
+	base := ""
+	if len(bases) > 0 {
+		base = bases[0]
 	}
 	if base == other {
 		fmt.Fprintln(w, "Already up to date.")
 		return nil
 	}
-	if base == tip {
+	if base == tip && (tip == "" || !opt.has("--no-ff")) {
 		err = r.transition(original, target, nil, false, func() error { return r.mergeTip(ref, tip, other, "merge "+label+": Fast-forward") })
 		if err == nil {
 			fmt.Fprintln(w, "Fast-forward")
 		}
 		return err
 	}
-	if base == "" {
+	if base == "" && !opt.has("--allow-unrelated-histories") {
 		return errors.New("unrelated histories")
 	}
 	if ffOnly {
 		return errors.New("not a fast-forward")
 	}
-	common, err := r.files(base)
+	common, err := r.mergeAncestor(bases, 0)
 	if err != nil {
 		return err
 	}
-	files, conflicts, err := r.mergeSnapshots(common, original, target, label)
+	files, conflicts, err := r.combine(common, original, target, cfg)
 	if err != nil {
 		return err
 	}
 	if message == "" {
 		message = "Merge " + label
 	}
-	if len(conflicts) > 0 {
+	if len(conflicts) > 0 || opt.has("--no-commit") {
 		err = r.transition(original, files, conflicts, false, func() error {
 			var state strings.Builder
 			fmt.Fprintln(&state, tip)
 			paths := maps.Clone(original)
 			maps.Copy(paths, files)
+			for name := range conflicts {
+				paths[name] = entry{}
+			}
 			for _, name := range keys(paths) {
 				if original[name] != files[name] || len(conflicts[name]) > 0 {
 					fmt.Fprintln(&state, name)
@@ -600,7 +545,11 @@ func (r *repo) merge(other, label, message string, ffOnly bool, w io.Writer) err
 		if err != nil {
 			return err
 		}
-		return mergeConflict{fmt.Errorf("merge conflicts in %s; resolve with add and commit, or merge --abort", strings.Join(keys(conflicts), ", "))}
+		if len(conflicts) == 0 {
+			fmt.Fprintln(w, "Merge prepared. Run merge --continue or merge --abort.")
+			return nil
+		}
+		return mergeConflict{fmt.Errorf("merge conflicts in %s. Resolve with add or rm, then run merge --continue or merge --abort", strings.Join(keys(conflicts), ", "))}
 	}
 	id, err := r.newCommit(files, []string{tip, other}, message)
 	if err != nil {
@@ -619,7 +568,7 @@ func (r *repo) abortMerge() error {
 		return err
 	}
 	state := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-	if state[0] != tip || len(state) < 2 {
+	if state[0] != tip {
 		return errors.New("HEAD changed during merge")
 	}
 	original, err := r.files(tip)
@@ -640,6 +589,7 @@ func (r *repo) abortMerge() error {
 			from[name] = list[0].entry
 		}
 		delete(idx.entries, name)
+		delete(idx.undo, name)
 		if e, ok := original[name]; ok {
 			to[name] = e
 			idx.entries[name] = []record{{entry: e}}

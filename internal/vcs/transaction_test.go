@@ -34,6 +34,8 @@ func TestTransactionCrashProcess(t *testing.T) {
 		}
 	}
 	switch os.Getenv("REVFLOE_TEST_ACTION") {
+	case "rebase":
+		err = r.mutate("rebase", func() error { return r.rebase([]string{"main"}, nil, io.Discard) })
 	case "reset":
 		err = r.mutate("reset", func() error { return r.reset("HEAD~1", false, true) })
 	case "resume":

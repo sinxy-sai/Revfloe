@@ -30,8 +30,10 @@ project/
 | `HEAD` | 当前分支名或分离提交 |
 | `FETCH_HEAD` | 获取时写入的引用更新 |
 | `ORIG_HEAD` | 移动分支的重置、合并或变基前的提交 |
-| `MERGE_HEAD`、`MERGE_MSG` | 冲突合并中的另一端提交和默认消息 |
+| `MERGE_HEAD`、`MERGE_MSG` | 合并暂停时另一端的提交和默认消息 |
 | `REVFLOE_MERGE` | 取消合并时核对原始 HEAD 和受影响的路径 |
+| `REBASE_HEAD` | 变基发生冲突或在 edit 暂停时的原提交 |
+| `REVFLOE_REBASE` | [变基进度](merge-rebase.md)，记录原分支、起点、暂停原因、涉及路径和剩余步骤 |
 | `index.lock`、`refs/heads/main.lock` | 与 Git 兼容的写入锁 |
 | `logs/HEAD`、`logs/refs/...` | 本地引用日志 |
 | `revfloe.guard` | 系统级写入锁的载体，文件存在不代表正在写入 |

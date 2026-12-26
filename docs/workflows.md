@@ -14,7 +14,7 @@ revfloe merge topic
 revfloe tag -a v0.1 -m "First draft"
 ```
 
-如果两个分支都继续开发，合并会寻找共同祖先。文本冲突时检查 `revfloe status` 与 `revfloe ls-files -s`。手动整理文件后执行 `revfloe add notes.txt` 和 `revfloe commit -m "Resolve notes"`。放弃本次合并可用 `revfloe merge --abort`，它会丢弃合并所涉路径上的解决进度。
+如果两个分支都继续开发，合并会寻找共同祖先并检测文件改名。发生冲突时检查 `revfloe status` 与 `revfloe ls-files -u`。手动整理文件后执行 `revfloe add notes.txt`、`revfloe diff --cached --check` 和 `revfloe merge --continue`。放弃本次合并可用 `revfloe merge --abort`，它会丢弃合并所涉路径上的解决进度。
 
 ## 选择撤销方式
 
@@ -27,7 +27,7 @@ revfloe tag -a v0.1 -m "First draft"
 | 取消暂存并回退本地提交 | `revfloe reset --mixed HEAD~1` | 移动分支并重建索引 |
 | 撤销已发布的普通提交 | `revfloe revert 提交ID` | 新增反向提交 |
 
-**`reset --hard` 会覆盖已跟踪文件的未提交修改。** 在练习副本中试用。`ORIG_HEAD` 能定位最近一次移动前的提交，无法找回未提交的磁盘内容。`rebase` 会产生新的提交 ID，适合尚未发布的线性分支。发生内容冲突时，`rebase` 和 `cherry-pick` 直接退出并保留原分支。
+**`reset --hard` 会覆盖已跟踪文件的未提交修改。** 在练习副本中试用。`ORIG_HEAD` 能定位最近一次移动前的提交，无法找回未提交的磁盘内容。`rebase` 会产生新的提交 ID，适合尚未发布的线性分支。发生冲突时，`rebase` 会停在当前提交。解决并暂存后用 `revfloe rebase --continue` 继续，用 `revfloe rebase --abort` 返回原分支。单独运行 `cherry-pick` 遇到冲突会保留原状态。详见[合并与交互式变基](merge-rebase.md)。
 
 ## 两个工作副本
 

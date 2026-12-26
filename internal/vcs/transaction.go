@@ -84,7 +84,7 @@ func (r *repo) txPath(name string, work bool) (string, error) {
 		return r.work(name), nil
 	}
 	switch name {
-	case "HEAD", "index", "config", "packed-refs", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", "FETCH_HEAD":
+	case "HEAD", "index", "config", "packed-refs", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", replayFile, "REBASE_HEAD", "FETCH_HEAD":
 	default:
 		ref := strings.TrimPrefix(name, "logs/")
 		if validRef(ref) != nil {

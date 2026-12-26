@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -426,7 +427,8 @@ func difference(a, b entry) byte {
 	}
 }
 
-func (r *repo) status(out io.Writer, short bool) error {
+func (r *repo) status(out io.Writer, opt options) error {
+	short := opt.has("-s") || opt.has("--short") || opt.has("--porcelain")
 	branch, tip, err := r.head()
 	if err != nil {
 		return err
@@ -441,6 +443,7 @@ func (r *repo) status(out io.Writer, short bool) error {
 	}
 	r.attr = r.attributesFor(idx.attrSource(), fromWork)
 	changes := map[string]string{}
+	additions := snapshot{}
 	tracked := map[string]bool{}
 	for name, list := range idx.entries {
 		tracked[r.pathKey(name)] = true
@@ -465,6 +468,9 @@ func (r *repo) status(out io.Writer, short bool) error {
 				y = 'D'
 			}
 		}
+		if x == 'A' {
+			additions[name] = e
+		}
 		if x != ' ' || y != ' ' {
 			changes[name] = string([]byte{x, y})
 		}
@@ -472,6 +478,26 @@ func (r *repo) status(out io.Writer, short bool) error {
 	}
 	for name := range before {
 		changes[name] = "D "
+	}
+	threshold, err := r.renameThreshold("status", opt)
+	if err != nil {
+		return err
+	}
+	moves, err := r.renames(before, additions, threshold, "diff")
+	if err != nil {
+		return err
+	}
+	namesFor := map[string]string{}
+	for src, m := range moves {
+		delete(changes, src)
+		changes[m.to] = "R" + changes[m.to][1:]
+		namesFor[m.to] = src + " -> " + m.to
+	}
+	display := func(p string) string {
+		if s := namesFor[p]; s != "" {
+			return s
+		}
+		return p
 	}
 	rules := ignoreRules{}
 	err = r.walk("", func(name string) error {
@@ -485,8 +511,13 @@ func (r *repo) status(out io.Writer, short bool) error {
 	}
 	names := keys(changes)
 	if short {
-		for _, n := range names {
-			fmt.Fprintf(out, "%s %s\n", changes[n], n)
+		// Git prints tracked entries (including conflicts) before untracked paths.
+		for _, untracked := range []bool{false, true} {
+			for _, n := range names {
+				if (changes[n] == "??") == untracked {
+					fmt.Fprintf(out, "%s %s\n", changes[n], display(n))
+				}
+			}
 		}
 		return nil
 	}
@@ -495,10 +526,13 @@ func (r *repo) status(out io.Writer, short bool) error {
 	} else {
 		fmt.Fprintf(out, "On branch %s\n", strings.TrimPrefix(branch, "refs/heads/"))
 	}
+	if err := r.rebaseStatus(out); err != nil {
+		return err
+	}
 	if tip == "" {
 		fmt.Fprintln(out, "No commits yet")
 	}
-	types := map[byte]string{'A': "new file", 'D': "deleted", 'M': "modified", 'U': "unmerged"}
+	types := map[byte]string{'R': "renamed", 'A': "new file", 'D': "deleted", 'M': "modified", 'U': "unmerged"}
 	for i, label := range []string{"Changes to be committed", "Changes not staged for commit", "Untracked files"} {
 		shown := false
 		for _, n := range names {
@@ -515,7 +549,7 @@ func (r *repo) status(out io.Writer, short bool) error {
 			} else if list := idx.entries[n]; len(list) > 0 && list[0].stage != 0 {
 				fmt.Fprintf(out, "  unmerged (%s): %s\n", xy, n)
 			} else {
-				fmt.Fprintf(out, "  %s: %s\n", types[xy[i]], n)
+				fmt.Fprintf(out, "  %s: %s\n", types[xy[i]], display(n))
 			}
 		}
 	}
@@ -525,60 +559,225 @@ func (r *repo) status(out io.Writer, short bool) error {
 	return nil
 }
 
-func (r *repo) diff(w io.Writer, cached, namesOnly bool) error {
+func (r *repo) diff(w io.Writer, opt options, args []string) error {
+	var paths []string
+	if opt.has("--") {
+		i, _ := strconv.Atoi(opt["--"])
+		paths, args = args[i:], args[:i]
+	} else if opt.has("--ours") || opt.has("--theirs") || opt.has("--base") {
+		paths, args = args, nil
+	}
+	for i, arg := range paths {
+		rel, err := r.relative(arg)
+		if err != nil {
+			return err
+		}
+		paths[i] = r.pathKey(rel)
+	}
+	if opt.has("--check") && (opt.has("--name-only") || opt.has("--name-status")) {
+		return errors.New("choose one diff output format")
+	}
+	cached := opt.has("--cached") || opt.has("--staged")
+	if len(args) > 2 || cached && len(args) > 1 || opt.has("--name-only") && opt.has("--name-status") {
+		return errors.New("invalid diff arguments")
+	}
+	var stage int
+	for n, flag := range []string{"--base", "--ours", "--theirs"} {
+		if opt.has(flag) {
+			if stage != 0 || cached || len(args) != 0 {
+				return errors.New("choose a single conflict stage for the worktree diff")
+			}
+			stage = n + 1
+		}
+	}
+	snapshotOf := func(name string) (snapshot, error) {
+		id, err := r.resolve(name)
+		if err != nil {
+			return nil, err
+		}
+		return r.files(id)
+	}
+	var a, b snapshot
+	var err error
+	if len(args) > 0 {
+		a, err = snapshotOf(args[0])
+	} else if cached {
+		_, tip, e := r.head()
+		if e != nil {
+			return e
+		}
+		a, err = r.files(tip)
+	}
+	if err != nil {
+		return err
+	}
+	if len(args) == 2 {
+		b, err = snapshotOf(args[1])
+		if err != nil {
+			return err
+		}
+		return r.diffTrees(w, opt, a, b, nil, nil, paths...)
+	}
 	idx, err := r.readIndex()
 	if err != nil {
 		return err
 	}
-	staged, err := idx.state()
+	b = snapshot{}
+	unmerged := map[string]bool{}
+	for p, list := range idx.entries {
+		rec := idx.normal(p)
+		if rec.id != "" && !rec.intent {
+			b[p] = rec.entry
+		}
+		if list[0].stage > 0 {
+			unmerged[p] = true
+			if !cached {
+				side := stage
+				if side == 0 {
+					side = 2
+				}
+				if e := indexStages(list)[side-1]; e.id != "" {
+					b[p] = e
+				}
+			}
+		}
+	}
+	if a == nil {
+		a = b
+	}
+	if cached {
+		return r.diffTrees(w, opt, a, b, nil, unmerged, paths...)
+	}
+	return r.diffTrees(w, opt, a, b, idx, unmerged, paths...)
+}
+
+func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *index, unmerged map[string]bool, paths ...string) error {
+	threshold, err := r.renameThreshold("diff", opt)
 	if err != nil {
 		return err
 	}
-	before := staged
-	if cached {
-		_, tip, err := r.head()
-		if err != nil {
-			return err
-		}
-		before, err = r.files(tip)
-		if err != nil {
-			return err
-		}
-	}
+	var source *attributeSource
 	seen := map[string]bool{}
-	for p := range staged {
-		seen[p] = true
-	}
 	for p := range before {
 		seen[p] = true
 	}
-	if !cached {
-		for p := range idx.entries {
-			if idx.normal(p).intent {
-				seen[p] = true
-			}
-		}
+	for p := range after {
+		seen[p] = true
 	}
-	source := r.attributesFor(idx.attrSource(), fromWork)
+	for p := range unmerged {
+		seen[p] = true
+	}
+	if idx != nil {
+		for p := range idx.entries {
+			seen[p] = true
+		}
+		source = r.attributesFor(idx.attrSource(), fromWork)
+	} else {
+		source = r.attributesFor(after, fromTree)
+	}
 	r.attr = source
-	for _, p := range keys(seen) {
-		a, b := before[p], staged[p]
-		var left, right []byte
-		if !cached {
-			rec := idx.normal(p)
-			if rec.skip || rec.assume {
+	renamed := map[string]rename{}
+	if idx == nil {
+		deleted, added := snapshot{}, snapshot{}
+		for name := range seen {
+			if unmerged[name] {
 				continue
 			}
-			b, right, err = r.readWork(p, a, false, false)
-			if err != nil {
-				return err
+			if after[name].id == "" {
+				deleted[name] = before[name]
+			} else if before[name].id == "" {
+				added[name] = after[name]
 			}
 		}
-		if a == b {
+		pairs, err := r.renames(deleted, added, threshold, "diff")
+		if err != nil {
+			return err
+		}
+		for src, m := range pairs {
+			delete(seen, src)
+			renamed[m.to] = m
+		}
+	}
+	match := func(name string) bool {
+		if len(paths) == 0 {
+			return true
+		}
+		key := r.pathKey(name)
+		for _, prefix := range paths {
+			if prefix == "" || prefix == key || strings.HasPrefix(key, prefix+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	problems := false
+	for _, p := range keys(seen) {
+		src := p
+		move, renaming := renamed[p]
+		if renaming {
+			src = move.from
+		}
+		if !match(src) && !match(p) {
 			continue
 		}
-		if namesOnly {
+		a, b := before[src], after[p]
+		var left, right []byte
+		if idx != nil {
+			rec := idx.normal(p)
+			if rec.skip || rec.assume {
+				if b == a {
+					continue
+				}
+				if b.id != "" {
+					obj, err := r.read(b.id)
+					if err != nil {
+						return err
+					}
+					right = obj.data
+				}
+			} else if len(idx.entries[p]) > 0 {
+				b, right, err = r.readWork(p, b, false, false)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if a == b && !renaming && !unmerged[p] {
+			continue
+		}
+		if opt.has("--name-only") {
 			fmt.Fprintln(w, p)
+			continue
+		}
+		if opt.has("--name-status") {
+			switch {
+			case unmerged[p]:
+				fmt.Fprintf(w, "U\t%s\n", p)
+			case renaming:
+				fmt.Fprintf(w, "R%03d\t%s\t%s\n", move.score, src, p)
+			default:
+				fmt.Fprintf(w, "%c\t%s\n", difference(a, b), p)
+			}
+			continue
+		}
+		if unmerged[p] {
+			if !opt.has("--check") {
+				fmt.Fprintln(w, "* Unmerged path", p)
+			}
+			if idx == nil || a == b {
+				continue
+			}
+		}
+		if !opt.has("--check") {
+			fmt.Fprintf(w, "diff --git a/%s b/%s\n", src, p)
+			if a.mode != b.mode && a.mode != 0 && b.mode != 0 {
+				fmt.Fprintf(w, "old mode %o\nnew mode %o\n", a.mode, b.mode)
+			}
+			if renaming {
+				fmt.Fprintf(w, "similarity index %d%%\nrename from %s\nrename to %s\n", move.score, src, p)
+			}
+		}
+		if a.id == b.id {
 			continue
 		}
 		if a.id != "" {
@@ -588,7 +787,7 @@ func (r *repo) diff(w io.Writer, cached, namesOnly bool) error {
 			}
 			left = o.data
 		}
-		if b.id != "" && cached {
+		if b.id != "" && idx == nil {
 			o, err := r.read(b.id)
 			if err != nil {
 				return err
@@ -599,12 +798,19 @@ func (r *repo) diff(w io.Writer, cached, namesOnly bool) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "diff --git a/%s b/%s\n", p, p)
 		if attrs["diff"] == "-" || attrs["diff"] != "+" && (bytes.IndexByte(left, 0) >= 0 || bytes.IndexByte(right, 0) >= 0) {
-			fmt.Fprintln(w, "Binary files differ")
+			if !opt.has("--check") {
+				fmt.Fprintln(w, "Binary files differ")
+			}
 			continue
 		}
-		from, to := "a/"+p, "b/"+p
+		if opt.has("--check") {
+			if checkPatch(w, p, left, right, attrs) {
+				problems = true
+			}
+			continue
+		}
+		from, to := "a/"+src, "b/"+p
 		if a.id == "" {
 			from = "/dev/null"
 		}
@@ -641,7 +847,38 @@ func (r *repo) diff(w io.Writer, cached, namesOnly bool) error {
 		printLines("+", new[start:len(new)-end])
 		printLines(" ", old[len(old)-end:len(old)-end+tail])
 	}
+	if problems {
+		return errors.New("patch check failed")
+	}
 	return nil
+}
+
+// Report only new problem lines. Existing whitespace and old conflict-like
+// examples in the common text should not block reviewing a resolution.
+func checkPatch(w io.Writer, name string, old, next []byte, attrs attributes) bool {
+	size := 7
+	if n, err := strconv.Atoi(strings.TrimPrefix(attrs["conflict-marker-size"], "=")); err == nil && n > 0 && n <= 1024 {
+		size = n
+	}
+	bad, offset := false, 0
+	for _, edit := range lineEdits(lines(old), lines(next)) {
+		for i, line := range edit.replacement {
+			line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+			problem := ""
+			if strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
+				problem = "trailing whitespace"
+			}
+			if len(line) >= size && strings.ContainsRune("<=>|", rune(line[0])) && strings.Count(line[:size], line[:1]) == size && (len(line) == size || line[size] == ' ' || line[size] == '\t') {
+				problem = "leftover conflict marker"
+			}
+			if problem != "" {
+				bad = true
+				fmt.Fprintf(w, "%s:%d: %s\n", name, edit.start+offset+i+1, problem)
+			}
+		}
+		offset += len(edit.replacement) - (edit.end - edit.start)
+	}
+	return bad
 }
 
 func lines(data []byte) []string {

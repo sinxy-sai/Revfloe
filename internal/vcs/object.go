@@ -183,20 +183,23 @@ func (r *repo) readLoose(id string) (object, error) {
 }
 
 func (r *repo) resolve(name string) (string, error) {
+	if strings.HasPrefix(name, ":") {
+		return r.stageID(name)
+	}
 	if strings.HasSuffix(name, "}") && strings.Contains(name, "@{") {
 		return r.resolveLog(name)
 	}
 	if name == "@" {
 		name = "HEAD"
 	}
-	if name == "ORIG_HEAD" {
-		b, err := os.ReadFile(r.file("ORIG_HEAD"))
+	if name == "ORIG_HEAD" || name == "MERGE_HEAD" || name == "REBASE_HEAD" {
+		b, err := os.ReadFile(r.file(name))
 		if err != nil {
 			return "", err
 		}
 		id := strings.TrimSpace(string(b))
 		if !validOID(id) {
-			return "", errors.New("invalid ORIG_HEAD")
+			return "", fmt.Errorf("invalid %s", name)
 		}
 		return id, nil
 	}

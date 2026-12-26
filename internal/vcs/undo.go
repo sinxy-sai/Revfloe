@@ -226,75 +226,14 @@ func (r *repo) replay(cmd, rev string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	next, current := tip, before
-	if cmd == "rebase" {
-		base, err := r.base(tip, id)
-		if err != nil {
-			return err
-		}
-		if base == "" {
-			return errors.New("unrelated histories")
-		}
-		if base == id {
-			fmt.Fprintln(w, "Already up to date.")
-			return nil
-		}
-		var commits []string
-		for p := tip; p != base; {
-			c, err := r.getCommit(p)
-			if err != nil {
-				return err
-			}
-			if len(c.parents) != 1 {
-				return errors.New("rebase requires a linear branch")
-			}
-			commits = append(commits, p)
-			p = c.parents[0]
-		}
-		if err = r.appendLog("HEAD", tip, id, "rebase (start): checkout "+rev, false); err != nil {
-			return err
-		}
-		next = id
-		current, err = r.files(id)
-		if err != nil {
-			return err
-		}
-		for i := len(commits) - 1; i >= 0; i-- {
-			prior := next
-			current, next, err = r.applyCommit(current, next, commits[i], false)
-			if err == nil && prior != next {
-				c, e := r.getCommit(next)
-				if e != nil {
-					return e
-				}
-				err = r.appendLog("HEAD", prior, next, "rebase (pick): "+strings.Split(c.message, "\n")[0], false)
-			}
-			if err != nil {
-				return err
-			}
-		}
-	} else {
-		current, next, err = r.applyCommit(current, tip, id, cmd == "revert")
-		if err != nil {
-			return err
-		}
-		if next == tip {
-			return errors.New("nothing to apply")
-		}
+	current, next, err := r.applyCommit(before, tip, id, cmd == "revert")
+	if err != nil {
+		return err
+	}
+	if next == tip {
+		return errors.New("nothing to apply")
 	}
 	err = r.transition(before, current, nil, false, func() error {
-		if cmd == "rebase" {
-			if err := r.setMeta("ORIG_HEAD", []byte(tip+"\n")); err != nil {
-				return err
-			}
-			if ref != "HEAD" {
-				if err := r.moveRef(ref, tip, next, "rebase (finish): "+ref+" onto "+id, false); err != nil {
-					return err
-				}
-				return r.appendLog("HEAD", next, next, "rebase (finish): returning to "+ref, false)
-			}
-			return r.setMeta("HEAD", []byte(next+"\n"))
-		}
 		c, err := r.getCommit(next)
 		if err != nil {
 			return err

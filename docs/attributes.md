@@ -31,6 +31,9 @@ docs/** text eol=lf
 | `-text` | 保留原始换行 |
 | `eol=lf`、`eol=crlf` | 指定检出换行。单独设置时启用文本转换，显式 `-text` 优先 |
 | `binary` | 内置宏，展开为 `-diff -merge -text`。发生双向修改时保留冲突阶段，避免把文本标记写入二进制内容 |
+| `merge=union` | 把冲突区两侧的文本依次写入结果。合并后请核对顺序和重复内容 |
+| `-merge`、`merge=binary` | 双方修改内容时保留冲突，工作区保留一侧的完整文件 |
+| `conflict-marker-size=10` | 设置[冲突标记](merge-rebase.md)宽度。默认 7，可用范围 1 到 1024 |
 | `ident` | 暂存时折叠 `$Id: … $`，检出时将 `$Id$` 展开为 blob ID |
 | `working-tree-encoding=UTF-16LE` | 工作区采用无 BOM 的 UTF-16LE，仓库中保存 UTF-8。`UTF-16` 要求输入有 BOM |
 

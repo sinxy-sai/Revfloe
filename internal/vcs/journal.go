@@ -431,7 +431,7 @@ func (r *repo) verifyRecoveryObjects(t *transaction) error {
 					}
 				}
 			}
-		case c.Name == "HEAD" || strings.HasPrefix(c.Name, "refs/") || c.Name == "MERGE_HEAD":
+		case c.Name == "HEAD" || strings.HasPrefix(c.Name, "refs/") || c.Name == "MERGE_HEAD" || c.Name == "REBASE_HEAD":
 			value := strings.TrimSpace(string(c.After.data))
 			if strings.HasPrefix(value, "ref: ") {
 				continue

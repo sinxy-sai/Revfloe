@@ -12,8 +12,10 @@
 | [attributes.go](../internal/vcs/attributes.go)、[convert.go](../internal/vcs/convert.go) | 属性优先级、文本识别、换行、标识符及字符编码 |
 | [paths.go](../internal/vcs/paths.go)、[sparse.go](../internal/vcs/sparse.go) | 路径等价性、文件系统规则和稀疏路径选择 |
 | [work.go](../internal/vcs/work.go) | 暂存、移除、忽略规则、状态及差异 |
-| [history.go](../internal/vcs/history.go)、[lines.go](../internal/vcs/lines.go) | 提交图、合并、文件替换和错误回滚 |
-| [undo.go](../internal/vcs/undo.go) | 恢复、重置、提交重放和线性变基 |
+| [history.go](../internal/vcs/history.go)、[undo.go](../internal/vcs/undo.go) | 提交图、检出、合并流程、恢复、重置和单提交重放 |
+| [rename.go](../internal/vcs/rename.go)、[merge.go](../internal/vcs/merge.go) | 文件改名、递归合并基、路径对齐和三方合并 |
+| [lines.go](../internal/vcs/lines.go)、[conflict.go](../internal/vcs/conflict.go) | 文本编辑区间、冲突标记、索引版本选择和重建 |
+| [rebase.go](../internal/vcs/rebase.go)、[rebase_state.go](../internal/vcs/rebase_state.go)、[todo.go](../internal/vcs/todo.go) | 交互式变基、重放计划、编辑器、暂停和恢复 |
 | [reflog.go](../internal/vcs/reflog.go)、[reflog_cmd.go](../internal/vcs/reflog_cmd.go) | 引用更新、日志读写、时间选择和清理 |
 | [transaction.go](../internal/vcs/transaction.go)、[journal.go](../internal/vcs/journal.go) | 记录变更前后的状态、持久化清单、校验、恢复和清理 |
 | [guard_windows.go](../internal/vcs/guard_windows.go)、[guard_unix.go](../internal/vcs/guard_unix.go) | 平台文件锁和重命名持久化 |
