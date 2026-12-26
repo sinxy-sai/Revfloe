@@ -1,6 +1,8 @@
 package vcs
 
 import (
+	"bytes"
+	"io"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -44,7 +46,7 @@ func TestRevfloeServer(t *testing.T) {
 	reject(t, a, "push", "read", "main")
 	runAt(t, a, "fetch", "read")
 	equal(t, runAt(t, a, "rev-parse", "read/main"), third)
-	if _, err = r.upload([]byte(packet("want "+one+"\n") + "0000" + packet("done\n"))); err == nil {
+	if err = r.uploadTo([]byte(packet("want "+one+"\n")+"0000"+packet("done\n")), io.Discard); err == nil {
 		t.Fatal("unadvertised want accepted")
 	}
 	empty, err := r.pack(nil)
@@ -52,7 +54,7 @@ func TestRevfloeServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := packet(third+" "+one+" refs/heads/main\x00report-status\n") + "0000"
-	_, err = r.receive(append([]byte(cmd), empty...))
+	_, err = r.receiveFrom(bytes.NewReader(append([]byte(cmd), empty...)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -32,12 +33,12 @@ func readPacket(data []byte) ([]byte, []byte, error) {
 }
 
 // Smart HTTP, protocol v0, without side-band multiplexing.
-func request(location, service string, body []byte) ([]byte, error) {
+func openRequest(location, service string, body io.Reader) (io.ReadCloser, error) {
 	method, endpoint := "GET", location+"/info/refs?service="+service
 	if body != nil {
 		method, endpoint = "POST", location+"/"+service
 	}
-	req, err := http.NewRequest(method, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequest(method, endpoint, body)
 	if err != nil {
 		return nil, err
 	}
@@ -49,22 +50,54 @@ func request(location, service string, body []byte) ([]byte, error) {
 	if user := os.Getenv("REVFLOE_HTTP_USER"); user != "" && req.URL.Scheme == "https" && os.Getenv("REVFLOE_HTTP_HOST") == req.URL.Host {
 		req.SetBasicAuth(user, os.Getenv("REVFLOE_HTTP_PASSWORD"))
 	}
-	client := http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		resp.Body.Close()
 		return nil, fmt.Errorf("%s: %s", service, resp.Status)
 	}
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/x-"+service+"-") {
+		resp.Body.Close()
 		return nil, errors.New("expected smart HTTP response")
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxObject+1))
-	if len(data) > maxObject {
-		return nil, errors.New("HTTP response too large")
+	return resp.Body, nil
+}
+
+const maxControlBytes = 32 << 20
+
+func readControl(src io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(src, maxControlBytes+1))
+	if len(data) > maxControlBytes {
+		return nil, errors.New("Git control message too large")
 	}
+	return data, err
+}
+func request(location, service string, body io.Reader) ([]byte, error) {
+	src, err := openRequest(location, service, body)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	return readControl(src)
+}
+
+func nextPacket(src io.Reader) ([]byte, error) {
+	var header [4]byte
+	if _, err := io.ReadFull(src, header[:]); err != nil {
+		return nil, err
+	}
+	size, err := strconv.ParseUint(string(header[:]), 16, 16)
+	if err != nil || size > 65520 || size > 0 && size < 4 {
+		return nil, errors.New("invalid pkt-line")
+	}
+	if size == 0 {
+		return nil, nil
+	}
+	data := make([]byte, int(size)-4)
+	_, err = io.ReadFull(src, data)
 	return data, err
 }
 
@@ -140,35 +173,65 @@ func (r *repo) httpFetch(location string, wants []string) error {
 		}
 	}
 	body.WriteString(packet("done\n"))
-	data, err := request(location, "git-upload-pack", []byte(body.String()))
+	response, err := openRequest(location, "git-upload-pack", strings.NewReader(body.String()))
 	if err != nil {
 		return err
 	}
-	for !bytes.HasPrefix(data, []byte("PACK")) {
-		var line []byte
-		line, data, err = readPacket(data)
+	defer response.Close()
+	src := bufio.NewReader(response)
+	for {
+		prefix, err := src.Peek(4)
+		if err != nil {
+			return err
+		}
+		if string(prefix) == "PACK" {
+			break
+		}
+		line, err := nextPacket(src)
 		if err != nil {
 			return err
 		}
 		if bytes.HasPrefix(line, []byte("ERR ")) {
 			return errors.New(string(line))
 		}
+		if !bytes.HasPrefix(line, []byte("ACK ")) && string(line) != "NAK\n" {
+			return errors.New("invalid upload-pack acknowledgement")
+		}
 	}
-	return r.unpack(data)
+	_, err = r.readPack(src)
+	return err
 }
 
 func (r *repo) httpPush(loc, ref, old, tip string, ids []string) error {
 	if old == "" {
 		old = strings.Repeat("0", 40)
 	}
-	pack, err := r.pack(ids)
+	command := packet(old+" "+tip+" "+ref+"\x00report-status\n") + "0000"
+	// Stream through a pipe with backpressure. Always stop and join the
+	// producer if the HTTP peer rejects the request before reading the body.
+	reader, writer := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(writer, command)
+		if err == nil {
+			opt := standardPack()
+			opt.ofs = false // REF_DELTA needs no additional capability.
+			_, err = r.writePack(writer, ids, opt, nil)
+		}
+		writer.CloseWithError(err)
+		done <- err
+	}()
+	data, err := request(loc, "git-receive-pack", reader)
+	reader.CloseWithError(err)
+	writeErr := <-done
+	if writeErr != nil && !errors.Is(writeErr, io.ErrClosedPipe) {
+		return writeErr
+	}
 	if err != nil {
 		return err
 	}
-	command := packet(old+" "+tip+" "+ref+"\x00report-status\n") + "0000"
-	data, err := request(loc, "git-receive-pack", append([]byte(command), pack...))
-	if err != nil {
-		return err
+	if writeErr != nil {
+		return writeErr
 	}
 	ok := false
 	for len(data) > 0 {

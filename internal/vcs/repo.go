@@ -27,7 +27,8 @@ type repo struct {
 	root         string
 	dir          string
 	bare         bool
-	packed       map[string]packLocation
+	packs        []*packIndex
+	packCache    *packCache
 }
 
 func exists(p string) bool              { _, err := os.Lstat(p); return err == nil }

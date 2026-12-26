@@ -4,22 +4,19 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
-	"crypto/sha1"
+	"container/list"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"sync"
 )
 
-type packLocation struct {
-	path   string
-	offset int64
-}
 type packEntry struct {
 	object
+	size     int64
 	byID     string
 	byOffset int64
 }
@@ -31,52 +28,7 @@ type byteReader interface {
 var errPack = errors.New("invalid or truncated Git pack")
 var kinds = []string{"", "commit", "tree", "blob", "tag"}
 
-func (r *repo) loadPacks() error {
-	if r.packed != nil {
-		return nil
-	}
-	objects := map[string]packLocation{}
-	files, err := filepath.Glob(r.file("objects/pack/pack-*.idx"))
-	if err != nil {
-		return err
-	}
-	for _, p := range files {
-		idx, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		if len(idx) < 1072 || string(idx[:8]) != "\xfftOc\x00\x00\x00\x02" {
-			return errPack
-		}
-		end := len(idx) - 20
-		sum := sha1.Sum(idx[:end])
-		if !bytes.Equal(sum[:], idx[end:]) {
-			return errPack
-		}
-		count := int(be.Uint32(idx[1028:]))
-		if count > (end-1052)/28 {
-			return errPack
-		}
-		pack := p[:len(p)-4] + ".pack"
-		for i := 0; i < count; i++ {
-			pos := 1032 + 20*i
-			id := hex.EncodeToString(idx[pos : pos+20])
-			offset := int64(be.Uint32(idx[1032+24*count+4*i:]))
-			if offset >= 1<<31 {
-				pos := 1032 + 28*count + 8*int(offset&0x7fffffff)
-				if pos < 0 || pos+8 > end-20 {
-					return errPack
-				}
-				offset = int64(be.Uint64(idx[pos:]))
-			}
-			objects[id] = packLocation{pack, offset}
-		}
-	}
-	r.packed = objects
-	return nil
-}
-
-func readPackEntry(src byteReader, start int64) (packEntry, error) {
+func readEntryHeader(src byteReader, start int64) (packEntry, error) {
 	var e packEntry
 	first, err := src.ReadByte()
 	if err != nil {
@@ -104,7 +56,7 @@ func readPackEntry(src byteReader, start int64) (packEntry, error) {
 		}
 		dist := int64(b & 127)
 		for b&128 != 0 {
-			if dist >= start {
+			if dist >= start || dist > (1<<55)-2 {
 				return e, errPack
 			}
 			b, err = src.ReadByte()
@@ -126,8 +78,16 @@ func readPackEntry(src byteReader, start int64) (packEntry, error) {
 	default:
 		return e, errPack
 	}
-	e.data, err = inflate(src, int64(size))
-	if err != nil || uint64(len(e.data)) != size {
+	e.size = int64(size)
+	return e, nil
+}
+func readPackEntry(src byteReader, start int64) (packEntry, error) {
+	e, err := readEntryHeader(src, start)
+	if err != nil {
+		return e, err
+	}
+	e.data, err = inflateEntry(src, e.size)
+	if err != nil {
 		return e, errPack
 	}
 	return e, nil
@@ -143,14 +103,14 @@ func applyDelta(base object, delta []byte) (object, error) {
 	if err != nil || size > maxObject {
 		return object{}, errPack
 	}
-	var data []byte
+	data := make([]byte, 0, min(size, 1<<20))
 	for src.Len() > 0 {
 		op, _ := src.ReadByte()
 		if op == 0 {
 			return object{}, errPack
 		}
 		if op&128 == 0 {
-			if int(op) > src.Len() {
+			if int(op) > src.Len() || uint64(len(data))+uint64(op) > size {
 				return object{}, errPack
 			}
 			data = append(data, delta[len(delta)-src.Len():len(delta)-src.Len()+int(op)]...)
@@ -174,7 +134,7 @@ func applyDelta(base object, delta []byte) (object, error) {
 			if length == 0 {
 				length = 65536
 			}
-			if off+length > n {
+			if off+length > n || uint64(len(data))+length > size {
 				return object{}, errPack
 			}
 			data = append(data, base.data[off:off+length]...)
@@ -189,163 +149,197 @@ func applyDelta(base object, delta []byte) (object, error) {
 	return object{base.kind, data}, nil
 }
 
+const maxPackDepth = 128
+
+func validPackHeader(b []byte) bool {
+	return len(b) == 12 && string(b[:4]) == "PACK" && (be.Uint32(b[4:]) == 2 || be.Uint32(b[4:]) == 3)
+}
+
+// Reuse the DEFLATE dictionary, but never pool a failing decoder.
+var inflaters sync.Pool
+
+func openInflater(src byteReader) (io.ReadCloser, error) {
+	var z io.ReadCloser
+	var err error
+	if item := inflaters.Get(); item != nil {
+		z = item.(io.ReadCloser)
+		err = z.(zlib.Resetter).Reset(src, nil)
+	} else {
+		z, err = zlib.NewReader(src)
+	}
+	return z, err
+}
+func readExact(z io.Reader, n int64) ([]byte, error) {
+	var err error
+	var data []byte
+	if n <= 16<<20 {
+		data = make([]byte, n)
+		if _, err = io.ReadFull(z, data); err != nil {
+			return nil, errPack
+		}
+		var extra [1]byte
+		if got, err := io.ReadFull(z, extra[:]); got != 0 || err != io.EOF {
+			return nil, errPack
+		}
+	} else {
+		data, err = io.ReadAll(io.LimitReader(z, n+1))
+		if err != nil || int64(len(data)) != n {
+			return nil, errPack
+		}
+	}
+	return data, nil
+}
+func inflateEntry(src byteReader, n int64) ([]byte, error) {
+	z, err := openInflater(src)
+	if err != nil {
+		return nil, err
+	}
+	data, err := readExact(z, n)
+	if err != nil {
+		return nil, err
+	}
+	if err = z.Close(); err != nil {
+		return nil, err
+	}
+	inflaters.Put(z)
+	return data, nil
+}
+
+type packKey struct {
+	file   string
+	offset int64
+}
+type cachedBase struct {
+	key   packKey
+	obj   object
+	depth int
+}
+type packCache struct {
+	used    int
+	queue   list.List
+	entries map[packKey]*list.Element
+}
+
+func newPackCache() *packCache { return &packCache{entries: map[packKey]*list.Element{}} }
+func (c *packCache) get(k packKey) (object, int, bool) {
+	if elem := c.entries[k]; elem != nil {
+		c.queue.MoveToFront(elem)
+		hit := elem.Value.(cachedBase)
+		return hit.obj, hit.depth, true
+	}
+	return object{}, 0, false
+}
+func (c *packCache) add(k packKey, o object, depth int) {
+	const budget = 16 << 20
+	if len(o.data) > budget || c.entries[k] != nil {
+		return
+	}
+	for c.used+len(o.data) > budget || c.queue.Len() >= 512 {
+		old := c.queue.Remove(c.queue.Back()).(cachedBase)
+		c.used -= len(old.obj.data)
+		delete(c.entries, old.key)
+	}
+	c.used += len(o.data)
+	c.entries[k] = c.queue.PushFront(cachedBase{k, o, depth})
+}
+
+type packDecoder struct {
+	file   *os.File
+	lookup func([]byte) int64
+	cache  *packCache
+	reader *bufio.Reader
+}
+
+func (d *packDecoder) seek(off int64) *bufio.Reader {
+	src := io.NewSectionReader(d.file, off, 1<<63-1-off)
+	if d.reader == nil {
+		d.reader = bufio.NewReaderSize(src, 32<<10)
+	} else {
+		d.reader.Reset(src)
+	}
+	return d.reader
+}
+func (d *packDecoder) entry(off int64) (packEntry, error) {
+	if off < 12 {
+		return packEntry{}, errPack
+	}
+	return readPackEntry(d.seek(off), off)
+}
+
+// Follow only the headers down the delta chain. Inflate each patch on the
+// way back, so a long chain never pins every expanded patch at once.
+func (d *packDecoder) at(off int64, level int) (object, int, error) {
+	var chain []int64
+	var obj object
+	var depth int
+	for {
+		if off < 12 || level+len(chain) > maxPackDepth {
+			return object{}, 0, errPack
+		}
+		key := packKey{d.file.Name(), off}
+		if cached, n, ok := d.cache.get(key); ok {
+			if level+len(chain)+n > maxPackDepth {
+				return object{}, 0, errPack
+			}
+			obj, depth = cached, n
+			break
+		}
+		src := d.seek(off)
+		e, err := readEntryHeader(src, off)
+		if err != nil {
+			return object{}, 0, err
+		}
+		if e.kind != "" {
+			obj.kind = e.kind
+			obj.data, err = inflateEntry(src, e.size)
+			if err != nil {
+				return object{}, 0, err
+			}
+			d.cache.add(key, obj, 0)
+			break
+		}
+		chain = append(chain, off)
+		off = e.byOffset
+		if e.byID != "" {
+			raw, _ := hex.DecodeString(e.byID)
+			off = d.lookup(raw)
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		e, err := d.entry(chain[i])
+		if err != nil {
+			return object{}, 0, err
+		}
+		obj, err = applyDelta(obj, e.data)
+		if err != nil {
+			return object{}, 0, err
+		}
+		depth++
+		d.cache.add(packKey{d.file.Name(), chain[i]}, obj, depth)
+	}
+	return obj, depth, nil
+}
+
 func (r *repo) packedObject(id string) (object, error) {
 	if err := r.loadPacks(); err != nil {
 		return object{}, err
 	}
-	loc, ok := r.packed[id]
-	if !ok {
+	p, off := r.findPacked(id)
+	if p == nil {
 		return object{}, fmt.Errorf("missing object %s", id)
 	}
-	var chain [][]byte
-	for len(chain) <= 128 {
-		f, err := os.Open(loc.path)
-		if err != nil {
-			return object{}, err
-		}
-		if _, err = f.Seek(loc.offset, io.SeekStart); err != nil {
-			f.Close()
-			return object{}, err
-		}
-		e, err := readPackEntry(bufio.NewReader(f), loc.offset)
-		f.Close()
-		if err != nil {
-			return object{}, err
-		}
-		if e.kind != "" {
-			result := e.object
-			for i := len(chain) - 1; i >= 0; i-- {
-				result, err = applyDelta(result, chain[i])
-				if err != nil {
-					return object{}, err
-				}
-			}
-			return result, nil
-		}
-		chain = append(chain, e.data)
-		if e.byID != "" {
-			loc, ok = r.packed[e.byID]
-			if !ok {
-				return object{}, errPack
-			}
-		} else {
-			loc.offset = e.byOffset
-		}
+	if r.packCache == nil {
+		r.packCache = newPackCache()
 	}
-	return object{}, errPack
-}
-
-// Resolve deltas against the received objects and any local base objects.
-func (r *repo) unpack(data []byte) error {
-	if len(data) < 32 || string(data[:4]) != "PACK" || be.Uint32(data[4:]) != 2 {
-		return errPack
+	if o, _, ok := r.packCache.get(packKey{p.path, off}); ok {
+		return o, nil
 	}
-	end := len(data) - 20
-	sum := sha1.Sum(data[:end])
-	if !bytes.Equal(sum[:], data[end:]) {
-		return errPack
+	f, err := os.Open(p.path)
+	if err != nil {
+		return object{}, err
 	}
-	count := be.Uint32(data[8:])
-	pending := map[int64]packEntry{}
-	var expanded uint64
-	src := bytes.NewReader(data[12:end])
-	for i := uint32(0); i < count; i++ {
-		pos := int64(end - src.Len())
-		e, err := readPackEntry(src, pos)
-		if err != nil {
-			return err
-		}
-		expanded += uint64(len(e.data))
-		if expanded > maxObject {
-			return errors.New("expanded pack exceeds memory limit")
-		}
-		pending[pos] = e
-	}
-	if src.Len() != 0 {
-		return errPack
-	}
-	offsets := map[int64]string{}
-	for len(pending) > 0 {
-		previous := len(pending)
-		for pos, e := range pending {
-			obj := e.object
-			if e.kind == "" {
-				id := e.byID
-				if id == "" {
-					id = offsets[e.byOffset]
-				}
-				if id == "" {
-					continue
-				}
-				if !exists(r.objectPath(id)) {
-					if err := r.loadPacks(); err != nil {
-						return err
-					}
-					if _, ok := r.packed[id]; !ok {
-						continue
-					}
-				}
-				base, err := r.read(id)
-				if err != nil {
-					return err
-				}
-				obj, err = applyDelta(base, e.data)
-				if err != nil {
-					return err
-				}
-			}
-			id, err := r.put(obj)
-			if err != nil {
-				return err
-			}
-			offsets[pos] = id
-			delete(pending, pos)
-		}
-		if len(pending) == previous {
-			return errPack
-		}
-	}
-	return nil
-}
-
-func (r *repo) pack(ids []string) ([]byte, error) {
-	var out bytes.Buffer
-	out.WriteString("PACK")
-	out.Write(be.AppendUint32(nil, 2))
-	out.Write(be.AppendUint32(nil, uint32(len(ids))))
-	for _, id := range ids {
-		obj, err := r.read(id)
-		if err != nil {
-			return nil, err
-		}
-		var kind int
-		for i, v := range kinds {
-			if v == obj.kind {
-				kind = i
-			}
-		}
-		if kind == 0 {
-			return nil, errPack
-		}
-		size := len(obj.data)
-		b := byte(kind<<4 | size&15)
-		for size >>= 4; size > 0; size >>= 7 {
-			out.WriteByte(b | 128)
-			b = byte(size & 127)
-		}
-		out.WriteByte(b)
-		w := zlib.NewWriter(&out)
-		if _, err = w.Write(obj.data); err != nil {
-			return nil, err
-		}
-		if err = w.Close(); err != nil {
-			return nil, err
-		}
-	}
-	if out.Len() > maxObject-20 {
-		return nil, errors.New("pack exceeds memory limit")
-	}
-	sum := sha1.Sum(out.Bytes())
-	out.Write(sum[:])
-	return out.Bytes(), nil
+	defer f.Close()
+	d := packDecoder{file: f, lookup: p.find, cache: r.packCache}
+	obj, _, err := d.at(off, 0)
+	return obj, err
 }

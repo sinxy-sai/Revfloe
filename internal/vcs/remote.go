@@ -11,49 +11,120 @@ import (
 )
 
 func (r *repo) reachable(tips []string, stop map[string]bool) ([]string, error) {
-	tips = append([]string(nil), tips...)
-	visited := map[string]bool{}
-	for len(tips) > 0 {
-		i := len(tips) - 1
-		id := tips[i]
-		tips = tips[:i]
-		if visited[id] || stop[id] {
+	return r.walkObjects(tips, stop, nil, true)
+}
+
+// Traversal for transfer needs tree entries and commit parents. Blob
+// contents are opened only by the pack writer, or by explicit verification.
+func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, verify bool) ([]string, error) {
+	stack := make([]entry, 0, len(tips))
+	for _, id := range tips {
+		stack = append(stack, entry{id: id})
+	}
+	seen := map[string]bool{}
+	for len(stack) > 0 {
+		i := len(stack) - 1
+		item := stack[i]
+		stack = stack[:i]
+		id := item.id
+		if seen[id] || stop[id] {
+			continue
+		}
+		if target != nil {
+			found, err := target.hasObject(id)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				continue
+			}
+		}
+		seen[id] = true
+		if !verify && (item.mode == 0100644 || item.mode == 0100755 || item.mode == 0120000) {
 			continue
 		}
 		o, err := r.read(id)
 		if err != nil {
 			return nil, err
 		}
-		visited[id] = true
 		switch o.kind {
 		case "commit":
 			c, err := decodeCommit(o)
 			if err != nil {
 				return nil, err
 			}
-			tips = append(tips, c.tree)
-			tips = append(tips, c.parents...)
+			stack = append(stack, entry{id: c.tree})
+			for _, parent := range c.parents {
+				stack = append(stack, entry{id: parent})
+			}
 		case "tree":
 			tree, err := decodeTree(o.data)
 			if err != nil {
 				return nil, err
 			}
-			for _, e := range tree {
-				if e.mode != 0160000 {
-					tips = append(tips, e.id)
+			for _, child := range tree {
+				if child.mode != 0160000 {
+					stack = append(stack, child)
 				}
 			}
 		case "tag":
-			tips = append(tips, field(o.data, "object"))
+			stack = append(stack, entry{id: field(o.data, "object")})
 		case "blob":
 		default:
 			return nil, errors.New("unknown Git object type")
 		}
 	}
-	return keys(visited), nil
+	return keys(seen), nil
 }
 
-func transfer(source, target *repo, ids []string) error {
+// A common commit also implies its entire object graph. Stopping only
+// at the commit would send every unchanged blob below a new root tree.
+func (r *repo) sendObjects(tips []string, have map[string]bool) ([]string, error) {
+	excluded := map[string]bool{}
+	if len(have) > 0 {
+		common, err := r.walkObjects(keys(have), nil, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range common {
+			excluded[id] = true
+		}
+	}
+	return r.walkObjects(tips, excluded, nil, false)
+}
+func (r *repo) fastForward(old, tip string) (bool, error) {
+	queue := []string{tip}
+	seen := map[string]bool{}
+	for i := 0; i < len(queue); i++ {
+		id := queue[i]
+		if id == old {
+			return true, nil
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		c, err := r.getCommit(id)
+		if err != nil {
+			return false, err
+		}
+		if old == "" {
+			return true, nil
+		}
+		queue = append(queue, c.parents...)
+	}
+	return false, nil
+}
+
+func transfer(source, target *repo, tips []string) error {
+	ids, err := source.walkObjects(tips, nil, target, false)
+	if err != nil {
+		return err
+	}
+	if len(ids) >= 32 {
+		_, err = target.storePack(source, ids, standardPack())
+		return err
+	}
 	for _, id := range ids {
 		o, err := source.read(id)
 		if err != nil {
@@ -223,22 +294,18 @@ func (r *repo) fetch(remote string, w io.Writer) (string, error) {
 		wants = append(wants, oid)
 	}
 	if len(wants) > 0 {
-		if src != nil {
-			ids, err := src.reachable(wants, nil)
-			if err != nil {
-				return "", err
-			}
-			if err = transfer(src, r, ids); err != nil {
-				return "", err
-			}
-		} else if err = r.httpFetch(loc, wants); err != nil {
-			return "", err
-		}
-		if _, err = r.reachable(wants, nil); err != nil {
-			return "", err
-		}
 		var fetched, report strings.Builder
 		err = r.mutate("fetch", func() error {
+			if src != nil {
+				if err := transfer(src, r, wants); err != nil {
+					return err
+				}
+			} else if err := r.httpFetch(loc, wants); err != nil {
+				return err
+			}
+			if _, err := r.reachable(wants, nil); err != nil {
+				return err
+			}
 			for _, ref := range keys(updates) {
 				oid := updates[ref]
 				if err := r.update(ref, expected[ref], oid, "fetch "+remote+": "+ref); err != nil {
@@ -274,6 +341,7 @@ func (r *repo) push(remote, branch string, setUpstream bool, w io.Writer) error 
 		return fmt.Errorf("no local branch %s", branch)
 	}
 	var dst *repo
+	common := map[string]bool{}
 	var old string
 	if isHTTP(loc) {
 		refs, _, err := advertise(loc, "git-receive-pack")
@@ -281,6 +349,20 @@ func (r *repo) push(remote, branch string, setUpstream bool, w io.Writer) error 
 			return err
 		}
 		old = refs[ref]
+		// A newly created branch often shares most history with another
+		// branch or tag advertised by the receiver.
+		for _, id := range refs {
+			if id == zeroID || common[id] {
+				continue
+			}
+			ok, err := r.hasObject(id)
+			if err != nil {
+				return err
+			}
+			if ok {
+				common[id] = true
+			}
+		}
 	} else {
 		dst, err = openRepo(loc, false)
 		if err != nil {
@@ -299,33 +381,34 @@ func (r *repo) push(remote, branch string, setUpstream bool, w io.Writer) error 
 		}
 	}
 	if tip != old {
-		stop := map[string]bool{}
-		if old != "" {
-			ancestors, err := r.ancestors(tip)
-			if err != nil {
-				return err
-			}
-			if _, ok := ancestors[old]; !ok {
-				return errors.New("non-fast-forward: fetch and merge before pushing")
-			}
-			stop[old] = true
-		}
-		ids, err := r.reachable([]string{tip}, stop)
+		ok, err := r.fastForward(old, tip)
 		if err != nil {
 			return err
 		}
+		if !ok {
+			return errors.New("non-fast-forward: fetch and merge before pushing")
+		}
 		if dst != nil {
-			if err = transfer(r, dst, ids); err != nil {
+			err = dst.mutate("receive-pack", func() error {
+				if err := transfer(r, dst, []string{tip}); err != nil {
+					return err
+				}
+				if _, err := dst.reachable([]string{tip}, nil); err != nil {
+					return err
+				}
+				return dst.update(ref, old, tip, "push: "+branch)
+			})
+			if err != nil {
 				return err
 			}
-			if _, err = dst.reachable([]string{tip}, nil); err != nil {
+		} else {
+			ids, err := r.sendObjects([]string{tip}, common)
+			if err != nil {
 				return err
 			}
-			if err = dst.update(ref, old, tip, "push: "+branch); err != nil {
+			if err = r.httpPush(loc, ref, old, tip, ids); err != nil {
 				return err
 			}
-		} else if err = r.httpPush(loc, ref, old, tip, ids); err != nil {
-			return err
 		}
 	}
 	err = r.mutate("push", func() error {

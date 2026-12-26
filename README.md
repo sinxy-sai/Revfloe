@@ -15,7 +15,7 @@
 
 Revfloe 可以直接打开普通的 Git SHA-1 仓库。在本地创建分支、提交和合并，联网后再通过 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和传输协议均由 Go 实现。运行时只需一个可执行文件。
 
-**0.4.0-dev** 支持 Git 索引 v2、v3 和 v4，按 [`.gitattributes`](docs/attributes.md) 处理文本、二进制文件、换行与编码。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
+**0.5.0-dev** 加入流式 Pack 收发、增量打包、对象校验和[垃圾回收](docs/maintenance.md)。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
 
 ## 安装
 
@@ -76,6 +76,16 @@ revfloe ls-files --eol cmd/revfloe/main.go
 ```
 
 本项目的 [`.gitattributes`](.gitattributes) 将 Go 源码和文档的换行固定为 LF，并将图标、PNG 和 ZIP 标为二进制。修改规则后，参考[已有文件的规范化步骤](docs/attributes.md)检查暂存差异。
+
+## 查看对象库和预览清理
+
+```sh
+revfloe count-objects -vH
+revfloe verify-pack
+revfloe gc --dry-run
+```
+
+`repack -d` 将新增的松散对象打包，校验成功后清理重复副本。`gc` 还会整合旧包，默认保留最近两周的不可达对象。需要保留所有对象时可用 `gc --no-prune`。查看[维护指南](docs/maintenance.md)和[性能实测](docs/complexity.md)。
 
 ## 遇到中断怎么办
 

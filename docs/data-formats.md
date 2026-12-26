@@ -29,6 +29,8 @@ type SP decimal-length NUL payload
 
 ## Pack 与网络
 
-[Git pack 格式](https://git-scm.com/docs/gitformat-pack)允许同一个包里包含完整对象和差分。包头为 `PACK`、版本和对象数。协议接收 v2 pack，校验包尾后重建对象。OFS_DELTA 按相对距离定位基对象，REF_DELTA 使用基对象 ID。发送时使用完整对象并逐个压缩。
+[Git pack 格式](https://git-scm.com/docs/gitformat-pack)允许同一个包里包含完整对象和差分。包头为 `PACK`、版本和对象数。读取 v2、v3，写出 v2。OFS_DELTA 按向后的相对距离定位基对象，REF_DELTA 使用基对象 ID。写入时在有容量上限的窗口中寻找基对象，按连续区域生成复制与插入指令。接收时临时保存压缩流，延迟解析前向引用，核对包尾后再补齐缺失的本地基对象。
+
+包索引 `.idx` v2 包含 256 项累计计数表、按字节排序的对象 ID、压缩记录 CRC32、32 位偏移表、可选的 64 位大偏移表、包校验与索引校验。`.mtimes` v1 按同样的 ID 顺序保存不可达对象的修改时间，尾部同时校验包身份和时间表。
 
 [Smart HTTP](https://git-scm.com/docs/gitprotocol-http)请求先发现引用，再调用上传或接收端点。协商消息的长度用四位十六进制数编码，计入自身四个字节，`0000` 表示 flush。协议细节见 [Git pack 协议](https://git-scm.com/docs/gitprotocol-pack)。

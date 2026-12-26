@@ -21,7 +21,7 @@ project/
 └── notes.txt
 ```
 
-上图展示可能出现的路径。刚初始化时尚无提交和分支文件，索引在写入暂存区时创建。`packed-refs` 和 `objects/pack` 下的文件可以由 Git 生成。
+上图展示可能出现的路径。刚初始化时尚无提交和分支文件，索引在写入暂存区时创建。程序读取 Git 生成的 `packed-refs`。Revfloe 与 Git 都能在 `objects/pack` 中写入 `.pack`、`.idx` 和用于保留不可达对象时间的 `.mtimes` 文件。
 
 ## 操作状态
 

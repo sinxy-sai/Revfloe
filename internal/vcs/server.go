@@ -28,7 +28,7 @@ func (r *repo) serve(port string, writable bool, out io.Writer) error {
 		return err
 	}
 	defer listener.Close()
-	s := http.Server{Handler: r.handler(writable), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 30 * time.Second}
+	s := http.Server{Handler: r.handler(writable), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Minute, WriteTimeout: 30 * time.Minute, IdleTimeout: 30 * time.Second}
 	fmt.Fprintf(out, "Serving http://%s/repo.git (local only, push=%t)\n", listener.Addr(), writable)
 	return s.Serve(listener)
 }
@@ -75,7 +75,7 @@ func (r *repo) handler(writable bool) http.Handler {
 				return
 			}
 			suffix = "result"
-			src := http.MaxBytesReader(w, req.Body, maxObject)
+			src := http.MaxBytesReader(w, req.Body, maxPackBytes+65536)
 			if req.Header.Get("Content-Encoding") == "gzip" {
 				z, err := gzip.NewReader(src)
 				if err != nil {
@@ -83,18 +83,25 @@ func (r *repo) handler(writable bool) http.Handler {
 					return
 				}
 				defer z.Close()
-				src = http.MaxBytesReader(w, z, maxObject)
-			}
-			body, e := io.ReadAll(src)
-			if e != nil {
-				http.Error(w, "bad request body", 400)
-				return
+				src = http.MaxBytesReader(w, z, maxPackBytes+65536)
 			}
 			if service == "git-upload-pack" {
-				data, err = local.upload(body)
-			} else {
-				data, err = local.receive(body)
+				body, e := readControl(src)
+				if e != nil {
+					http.Error(w, "bad request body", 400)
+					return
+				}
+				w.Header().Set("Content-Type", "application/x-git-upload-pack-result")
+				response := &uploadResponse{dst: w}
+				if err = local.uploadTo(body, response); err != nil {
+					if response.started {
+						panic(http.ErrAbortHandler)
+					}
+					http.Error(w, "invalid upload request", 400)
+				}
+				return
 			}
+			data, err = local.receiveFrom(src)
 		}
 		if err != nil {
 			http.Error(w, "invalid Git request or repository", 400)
@@ -157,10 +164,10 @@ func (r *repo) advertisement(service string) ([]byte, error) {
 }
 
 // Every request is independent. Only advertised tips may be requested.
-func (r *repo) upload(body []byte) ([]byte, error) {
+func (r *repo) uploadTo(body []byte, dst io.Writer) error {
 	refs, _, err := r.publicRefs(true)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	allowed := map[string]bool{}
 	for _, id := range refs {
@@ -171,11 +178,13 @@ func (r *repo) upload(body []byte) ([]byte, error) {
 	var reply strings.Builder
 	var common string
 	done, detailed := false, false
+	opt := standardPack()
+	opt.ofs = false
 	for len(body) > 0 {
 		var row []byte
 		row, body, err = readPacket(body)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if row == nil {
 			continue
@@ -186,16 +195,19 @@ func (r *repo) upload(body []byte) ([]byte, error) {
 			break
 		}
 		if len(fields) < 2 || !validOID(fields[1]) {
-			return nil, errPack
+			return errPack
 		}
 		id := fields[1]
 		switch fields[0] {
 		case "want":
 			if !allowed[id] {
-				return nil, errPack
+				return errPack
 			}
 			wants = append(wants, id)
 			for _, cap := range fields[2:] {
+				if cap == "ofs-delta" {
+					opt.ofs = true
+				}
 				if cap == "multi_ack_detailed" {
 					detailed = true
 				}
@@ -209,11 +221,11 @@ func (r *repo) upload(body []byte) ([]byte, error) {
 				}
 			}
 		default:
-			return nil, errPack
+			return errPack
 		}
 	}
 	if len(wants) == 0 {
-		return nil, errPack
+		return errPack
 	}
 	if common != "" && done {
 		reply.WriteString(packet("ACK " + common + "\n"))
@@ -221,23 +233,24 @@ func (r *repo) upload(body []byte) ([]byte, error) {
 		reply.WriteString(packet("NAK\n"))
 	}
 	if !done {
-		return []byte(reply.String()), nil
+		_, err = io.WriteString(dst, reply.String())
+		return err
 	}
-	ids, err := r.reachable(wants, have)
+	ids, err := r.sendObjects(wants, have)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	pack, err := r.pack(ids)
-	if err != nil {
-		return nil, err
+	if _, err = io.WriteString(dst, reply.String()); err != nil {
+		return err
 	}
-	return append([]byte(reply.String()), pack...), nil
+	_, err = r.writePack(dst, ids, opt, nil)
+	return err
 }
 
 // Receive one branch per request. Refuse deletes, force pushes, and updates
 // whose old ID no longer matches the advertised value.
-func (r *repo) receive(body []byte) ([]byte, error) {
-	line, body, err := readPacket(body)
+func (r *repo) receiveFrom(body io.Reader) ([]byte, error) {
+	line, err := nextPacket(body)
 	if err != nil {
 		return nil, err
 	}
@@ -253,28 +266,43 @@ func (r *repo) receive(body []byte) ([]byte, error) {
 	if old == zeroID {
 		old = ""
 	}
-	flush, pack, err := readPacket(body)
+	flush, err := nextPacket(body)
 	if err != nil || flush != nil {
 		return nil, errPack
 	}
 	report := func(msg string) ([]byte, error) {
 		return []byte(packet("unpack ok\n") + packet(msg+"\n") + "0000"), nil
 	}
-	if err := r.unpack(pack); err != nil {
-		return nil, err
-	}
-	ancestors, err := r.ancestors(tip)
+	status := "ok " + ref
+	err = r.mutate("receive-pack", func() error {
+		if _, err := r.readPack(body); err != nil {
+			return err
+		}
+		ok, err := r.fastForward(old, tip)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			status = "ng " + ref + " non-fast-forward"
+			return nil
+		}
+		if _, err = r.reachable([]string{tip}, nil); err != nil {
+			return err
+		}
+		return r.update(ref, old, tip, "push: "+ref)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := ancestors[old]; old != "" && !ok {
-		return report("ng " + ref + " non-fast-forward")
-	}
-	if _, err = r.reachable([]string{tip}, nil); err != nil {
-		return nil, err
-	}
-	if err = r.update(ref, old, tip, "push: "+ref); err != nil {
-		return report("ng " + ref + " ref changed")
-	}
-	return report("ok " + ref)
+	return report(status)
+}
+
+type uploadResponse struct {
+	dst     io.Writer
+	started bool
+}
+
+func (w *uploadResponse) Write(b []byte) (int, error) {
+	w.started = true
+	return w.dst.Write(b)
 }

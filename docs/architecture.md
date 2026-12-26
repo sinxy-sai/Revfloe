@@ -17,7 +17,10 @@
 | [reflog.go](../internal/vcs/reflog.go)、[reflog_cmd.go](../internal/vcs/reflog_cmd.go) | 引用更新、日志读写、时间选择和清理 |
 | [transaction.go](../internal/vcs/transaction.go)、[journal.go](../internal/vcs/journal.go) | 记录变更前后的状态、持久化清单、校验、恢复和清理 |
 | [guard_windows.go](../internal/vcs/guard_windows.go)、[guard_unix.go](../internal/vcs/guard_unix.go) | 平台文件锁和重命名持久化 |
-| [pack.go](../internal/vcs/pack.go) | 读取包索引、重建差分、生成和接收 pack |
+| [pack.go](../internal/vcs/pack.go)、[pack_index.go](../internal/vcs/pack_index.go) | 对象定位、索引读写、差分还原、有容量上限的缓存和校验 |
+| [pack_write.go](../internal/vcs/pack_write.go)、[pack_receive.go](../internal/vcs/pack_receive.go)、[pack_install.go](../internal/vcs/pack_install.go) | 流式生成、接收、薄包补齐、临时文件与发布 |
+| [pack_cmd.go](../internal/vcs/pack_cmd.go)、[maintenance.go](../internal/vcs/maintenance.go) | 对象库命令、增量与全量打包、预演和清理 |
+| [object_inventory.go](../internal/vcs/object_inventory.go)、[cruft.go](../internal/vcs/cruft.go) | 对象清单、可达性起点、维护保护和不可达对象时间戳 |
 | [remote.go](../internal/vcs/remote.go) | 对象遍历、本地传输、克隆、推送与拉取 |
 | [http.go](../internal/vcs/http.go)、[server.go](../internal/vcs/server.go) | Smart HTTP 客户端与回环服务 |
 

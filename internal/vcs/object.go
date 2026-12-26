@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"crypto/sha1"
@@ -9,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,81 +44,142 @@ func validOID(s string) bool {
 	return err == nil
 }
 
-func (o object) raw() []byte {
-	return append([]byte(fmt.Sprintf("%s %d\x00", o.kind, len(o.data))), o.data...)
+func (o object) header() []byte {
+	b := append([]byte(o.kind), ' ')
+	b = strconv.AppendInt(b, int64(len(o.data)), 10)
+	return append(b, 0)
 }
-
-func (o object) id() string { return fmt.Sprintf("%x", sha1.Sum(o.raw())) }
-
+func (o object) id() string {
+	h := sha1.New()
+	h.Write(o.header())
+	h.Write(o.data)
+	return hex.EncodeToString(h.Sum(nil))
+}
 func (r *repo) objectPath(id string) string { return r.file("objects/" + id[:2] + "/" + id[2:]) }
 
+var compressors sync.Pool
+
+func deflate(w io.Writer, header, data []byte) error {
+	var z *zlib.Writer
+	if old := compressors.Get(); old != nil {
+		z = old.(*zlib.Writer)
+		z.Reset(w)
+	} else {
+		z = zlib.NewWriter(w)
+	}
+	if len(header) > 0 {
+		if _, err := z.Write(header); err != nil {
+			return err
+		}
+	}
+	if _, err := z.Write(data); err != nil {
+		return err
+	}
+	if err := z.Close(); err != nil {
+		return err
+	}
+	z.Reset(io.Discard)
+	compressors.Put(z)
+	return nil
+}
 func (r *repo) put(o object) (string, error) {
 	if len(o.data) > maxObject {
 		return "", errors.New("object size limit exceeded")
 	}
-	raw := o.raw()
-	id := fmt.Sprintf("%x", sha1.Sum(raw))
-	path := r.objectPath(id)
-	if exists(path) {
-		_, err := r.read(id)
+	id := o.id()
+	found, err := r.hasObject(id)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		_, err = r.read(id)
 		return id, err
 	}
-	var dst bytes.Buffer
-	zw := zlib.NewWriter(&dst)
-	if _, err := zw.Write(raw); err != nil {
+	path := r.objectPath(id)
+	dir := filepath.Dir(path)
+	if err := mkdirDurable(dir); err != nil {
 		return "", err
 	}
-	if err := zw.Close(); err != nil {
-		return "", err
-	}
-	if err := atomicFile(path, dst.Bytes()); err != nil {
-		return "", err
-	}
-	return id, nil
-}
-
-func inflate(src io.Reader, limit int64) ([]byte, error) {
-	z, err := zlib.NewReader(src)
+	f, err := os.CreateTemp(dir, "tmp_revfloe_")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	defer z.Close()
-	data, err := io.ReadAll(io.LimitReader(z, limit+1))
-	if int64(len(data)) > limit {
-		return nil, errors.New("object size limit exceeded")
+	defer func() { f.Close(); os.Remove(f.Name()) }()
+	buf := bufio.NewWriterSize(f, 32<<10)
+	if err = deflate(buf, o.header(), o.data); err != nil {
+		return "", err
 	}
-	return data, err
+	if err = buf.Flush(); err != nil {
+		return "", err
+	}
+	if err = f.Sync(); err != nil {
+		return "", err
+	}
+	if err = f.Close(); err != nil {
+		return "", err
+	}
+	return id, durableRename(f.Name(), path)
 }
 
 func (r *repo) read(id string) (object, error) {
 	if !validOID(id) {
 		return object{}, fmt.Errorf("invalid object ID %q", id)
 	}
-	f, err := os.Open(r.objectPath(id))
-	if errors.Is(err, os.ErrNotExist) {
-		o, err := r.packedObject(id)
-		if err != nil {
-			return object{}, err
+	if r.packs != nil {
+		if p, _ := r.findPacked(id); p != nil {
+			return r.checkedPacked(id)
 		}
-		if o.id() != id {
-			return object{}, fmt.Errorf("pack checksum mismatch for %s", id)
-		}
-		return o, nil
 	}
+	o, err := r.readLoose(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return r.checkedPacked(id)
+	}
+	return o, err
+}
+func (r *repo) checkedPacked(id string) (object, error) {
+	o, err := r.packedObject(id)
+	if err == nil && o.id() != id {
+		return object{}, fmt.Errorf("pack checksum mismatch for %s", id)
+	}
+	return o, err
+}
+func (r *repo) readLoose(id string) (object, error) {
+	f, err := os.Open(r.objectPath(id))
 	if err != nil {
 		return object{}, err
 	}
 	defer f.Close()
-	raw, err := inflate(f, maxObject+64)
+	src := bufio.NewReaderSize(f, 32<<10)
+	z, err := openInflater(src)
 	if err != nil {
 		return object{}, err
 	}
-	header, data, ok := bytes.Cut(raw, []byte{0})
-	kind, length, found := strings.Cut(string(header), " ")
-	if !ok || !found || length != strconv.Itoa(len(data)) || fmt.Sprintf("%x", sha1.Sum(raw)) != id {
+	in := bufio.NewReader(z)
+	raw, err := in.ReadSlice(0)
+	if err != nil || len(raw) > 64 {
 		return object{}, fmt.Errorf("corrupt object %s", id)
 	}
-	return object{kind, data}, nil
+	kind, length, ok := strings.Cut(string(raw[:len(raw)-1]), " ")
+	n, err := strconv.Atoi(length)
+	if !ok || n < 0 || err != nil || n > maxObject || strconv.Itoa(n) != length {
+		return object{}, errPack
+	}
+	data, err := readExact(in, int64(n))
+	if err != nil {
+		return object{}, err
+	}
+	if err = z.Close(); err != nil {
+		return object{}, err
+	}
+	inflaters.Put(z)
+	if _, err = src.ReadByte(); err != io.EOF {
+		return object{}, fmt.Errorf("trailing data in object %s", id)
+	}
+	o := object{kind, data}
+	if o.id() != id {
+		return object{}, fmt.Errorf("corrupt object %s", id)
+	}
+	return o, nil
 }
 
 func (r *repo) resolve(name string) (string, error) {
@@ -197,9 +261,16 @@ func (r *repo) resolve(name string) (string, error) {
 			if err := r.loadPacks(); err != nil {
 				return "", err
 			}
-			for id := range r.packed {
-				if strings.HasPrefix(id, name) {
-					matches[id] = true
+			for _, p := range r.packs {
+				lo, hi := p.bucket(hexByte(name))
+				for i := lo; i < hi; i++ {
+					id := hex.EncodeToString(p.oid(i))
+					if strings.HasPrefix(id, name) {
+						matches[id] = true
+						if len(matches) > 1 {
+							break
+						}
+					}
 				}
 			}
 		}

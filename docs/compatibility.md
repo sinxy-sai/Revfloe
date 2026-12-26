@@ -22,11 +22,11 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 | [索引格式](https://git-scm.com/docs/gitformat-index) | DIRC v2、v3、v4，拆分和稀疏索引展开，冲突阶段与解决记录，SHA-1 尾校验 |
 | [索引标志](https://git-scm.com/docs/git-update-index) | 双向验证跳过工作区、假定未修改、添加意向、可执行位 |
 | [属性和转换](attributes.md) | 核对 `git check-attr`、`git ls-files --eol`、`git hash-object` 以及检出后的文件字节 |
-| [打包对象](https://git-scm.com/docs/gitformat-pack) | Git 执行 gc 后读取 v2 包索引、压缩树、提交、blob 及差分对象 |
+| [打包对象](https://git-scm.com/docs/gitformat-pack) | 双方轮流打包和检验，覆盖 v2 包索引、偏移和 ID 差分、薄包补齐和 cruft 时间戳 |
 | [Smart HTTP](https://git-scm.com/docs/gitprotocol-http) | Revfloe 客户端访问 Git 的上传和接收服务，Git 客户端访问 Revfloe 本机服务 |
 | [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0 引用公告、want/have、pack、单分支推送和状态回报 |
 
-`revfloe fsck` 检查引用、HEAD、索引和引用日志指向的可达对象。`--no-reflogs` 可跳过日志。它不枚举所有悬空对象，完整性检查范围与 `git fsck --strict` 不同。
+`revfloe fsck` 检查引用、HEAD、索引和引用日志指向的可达对象。`--no-reflogs` 可跳过日志。加 `--full` 会逐个校验普通松散对象、包内容和包索引，包括不可达对象的存储完整性。语义检查范围与 `git fsck --strict` 有差异。参阅[对象库维护指南](maintenance.md)。
 
 `revfloe-txn` 是 Revfloe 的本地恢复数据。原生 Git 不会解释这份清单。若 Revfloe 报告中断，请先按[恢复指南](recovery.md)处理，再用 Git 修改工作区。
 

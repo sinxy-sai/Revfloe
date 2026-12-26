@@ -17,6 +17,9 @@ go vet ./...
 | [undo_test.go](../internal/vcs/undo_test.go) | 路径恢复、重置失败回滚、撤销和重放、换行及配置、远端默认分支 |
 | [lines_test.go](../internal/vcs/lines_test.go) | 三方文本编辑及取消合并时保留无关文件 |
 | [transport_test.go](../internal/vcs/transport_test.go) | Git 作为 HTTP 服务端、无 Git 运行、损坏的对象、索引和差分 |
+| [pack_stream_test.go](../internal/vcs/pack_stream_test.go) | 513 MiB 展开数据、增量传输、前向引用、薄包、截断、校验和及大偏移 |
+| [maintenance_test.go](../internal/vcs/maintenance_test.go) | 跨工具打包、保护根、保留期、锁、损坏拒绝、发布重试及 cruft 时间 |
+| [pack_bench_test.go](../internal/vcs/pack_bench_test.go) | 全对象与差分写入、无关数据、接收、冷读取和重复读取 |
 | [server_test.go](../internal/vcs/server_test.go) | Git 作为客户端，访问 Revfloe 回环服务并测试拒绝写入 |
 | [reflog_test.go](../internal/vcs/reflog_test.go) | 与 Git 双向核对日志、日期定位、过期、删除、裸仓库策略和远端同步 |
 | [transaction_test.go](../internal/vcs/transaction_test.go) | 子进程退出、二次中断、锁归属、备份损坏、外部编辑、多个引用和空文件 |
@@ -28,6 +31,14 @@ go test ./internal/vcs -run 'Test(Index|GitSplit|GitSparse|ResolveUndo|Attribute
 ```
 
 在 Windows 和 Linux 各跑一遍。两端使用各自的临时文件系统。测试在 Windows 上检查大小写别名，在 Linux 上同时创建大小写不同的路径。若 Windows 账户没有创建符号链接的权限，父目录链接检查可在 Linux 上执行。
+
+## 单独验证 Pack 和清理
+
+```sh
+go test ./internal/vcs -run 'Test(Pack|IncrementalPack|Maintenance|GC|Repack|Cruft)' -count=1 -v
+```
+
+大流测试使用管道逐个生成 513 个 1 MiB 的对象。`-short` 可以跳过此项。测试模拟发布中断，核对旧副本依然可读，随后重试并用 Git 验证。基准执行方式与测量结果见[性能说明](complexity.md)。
 
 ## 单独验证恢复
 

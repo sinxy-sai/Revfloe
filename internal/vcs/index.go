@@ -28,10 +28,11 @@ type namedRecord struct {
 }
 
 type index struct {
-	raw     []byte
-	version uint32
-	entries map[string][]record
-	undo    map[string][]record
+	sparseTrees []string
+	raw         []byte
+	version     uint32
+	entries     map[string][]record
+	undo        map[string][]record
 	// Opaque optional data survives a rewrite. Cache extensions with
 	// offsets, file stats, or entry numbers become stale.
 	extra []byte
@@ -305,6 +306,7 @@ func (r *repo) decodeIndex(data []byte) (*index, error) {
 			if !parts.sparse || !item.skip || item.stage != 0 || !strings.HasSuffix(name, "/") || safeName(strings.TrimSuffix(name, "/")) != nil {
 				return nil, errors.New("invalid sparse directory")
 			}
+			idx.sparseTrees = append(idx.sparseTrees, item.id)
 			tree, err := r.files(item.id)
 			if err != nil {
 				return nil, err

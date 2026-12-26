@@ -22,6 +22,6 @@ revfloe cat-file -p HEAD:notes.txt
 
 ## 读取对象
 
-[object.go](../internal/vcs/object.go) 先查找以 ID 前两个十六进制字符分目录保存的松散对象。读取时验证 zlib 流、原始长度和 ID。没有对应文件时，通过 [pack.go](../internal/vcs/pack.go) 查找索引、定位对象、重建差分并核对目标 ID。
+[object.go](../internal/vcs/object.go) 读取松散对象时会验证 zlib 流、原始长度和 ID。已加载包索引时可以直接定位打包对象，按需还原差分并核对目标 ID。新对象写入前会检查已有打包副本。使用 `revfloe count-objects -vH` 统计两种存储，更多操作见[维护指南](maintenance.md)。
 
 写入提交前，文件按目录分组，自底向上生成子树和根树。每个提交保存根树 ID。未变化的文件和子树复用现有对象。完整的字节格式见[数据格式](data-formats.md)。

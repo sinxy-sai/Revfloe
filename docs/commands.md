@@ -63,6 +63,20 @@
 
 查阅[日志维护选项与中断恢复](recovery.md)了解各命令的影响范围。
 
+## 对象库维护
+
+| 命令 | 作用 |
+| --- | --- |
+| `count-objects [-v] [-H]` | 统计松散对象、打包条目、包数、容量和重复副本 |
+| `verify-pack [-v] [包索引...]` | 校验当前仓库的一个或多个包，省略路径时检查全部包。`-v` 按索引顺序显示 ID、偏移、CRC32 |
+| `repack [-a] [-d] [--dry-run]` | 默认只打包新增的松散对象。`-a` 合并普通包，`-d` 清理被替代的副本。支持 `--window` 和 `--depth` |
+| `gc [--auto] [--dry-run] [--aggressive]` | 合并并回收对象。可用 `--no-prune` 保留所有对象或用 `--prune=日期` 指定截止时间 |
+| `prune [-n] [-v] [--expire 日期]` | 清理松散对象和重复副本。`-n` 只预览，`-v` 列出过期 ID |
+| `pack-objects --stdout` | 从标准输入读取完整对象 ID。`--revs` 按修订选择，`--all` 遍历所有引用。`--delta-base-offset` 生成偏移差分 |
+| `index-pack --stdin` | 接收二进制 Pack，验证并在当前仓库发布包和索引 |
+
+阅读[维护指南](maintenance.md)了解保留期、文件锁、备份和管道示例。
+
 ## 底层检查
 
 | 命令 | 作用 |
@@ -73,6 +87,6 @@
 | `ls-tree [-r] 修订` | 查看目录树 |
 | `rev-parse 修订` | 解析 ID，也可通过 --git-dir、--show-toplevel 查询目录 |
 | `show-ref` | 列出引用和目标 ID |
-| `fsck [--no-reflogs]` | 检查 HEAD、引用、索引和引用日志的可达对象。可选择跳过引用日志 |
+| `fsck [--full] [--no-reflogs]` | 检查 HEAD、引用、索引和引用日志的可达对象。`--full` 还校验所有普通松散对象和已索引的 Pack |
 
 会改写文件或历史的命令先阅读[工作流](workflows.md)。
