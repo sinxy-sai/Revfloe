@@ -1252,6 +1252,13 @@ def cmd_rm(args):
 def worktree_path(repo, path):
     """Check whole path components using the platform's path comparison rules."""
     absolute = Path(os.path.abspath(path))
+    if os.name == "nt":
+        # Match repo_find's long path and on-disk casing. Never redirect rm
+        # to the target of a symlink passed as the final path component.
+        if absolute.is_symlink():
+            absolute = absolute.parent.resolve() / absolute.name
+        else:
+            absolute = absolute.resolve()
     if not absolute.is_relative_to(repo.worktree):
         raise Exception(f"Path outside of worktree: {path}")
     return absolute
@@ -1304,11 +1311,6 @@ def add(repo, paths, delete=True, skip_missing=False):
         abspath = worktree_path(repo, path)
         if not abspath.is_file():
             raise Exception(f"Not a file: {path}")
-        if os.name == "nt":
-            # Keep the spelling on disk without substituting a symlink's target.
-            disk_path = abspath.resolve()
-            if disk_path == abspath:
-                abspath = disk_path
         clean_paths.add(abspath)
 
     # Validate every input before replacing existing entries.

@@ -52,7 +52,7 @@ revfloe add src/main.py
 
 当前 `add` 接受文件路径，暂不支持递归添加目录。
 
-在 Windows 上，`add` 和 `rm` 会按系统的路径规则匹配仓库目录和索引条目。若磁盘上的文件名是 `Docs/ReadMe.txt`，执行 `revfloe add docs/readme.txt` 后，索引仍会记录 `Docs/ReadMe.txt`。再次用不同大小写添加同一文件只会更新这一条记录。
+在 Windows 上，`add` 和 `rm` 会先展开 8.3 短路径，再按系统的路径规则匹配仓库目录和索引条目。若磁盘上的文件名是 `Docs/ReadMe.txt`，执行 `revfloe add docs/readme.txt` 后，索引仍会记录 `Docs/ReadMe.txt`。再次用不同大小写添加同一文件只会更新这一条记录。
 
 ## `ls-files`
 

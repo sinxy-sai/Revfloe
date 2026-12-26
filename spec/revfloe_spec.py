@@ -476,6 +476,25 @@ def it_removes_an_indexed_file_using_a_differently_cased_absolute_path(tmp_path)
     assert ok(root, "ls-files") == ""
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows 8.3 短路径")
+def it_accepts_windows_short_paths_from_a_subdirectory(tmp_path):
+    import ctypes
+
+    root = tmp_path / "RevfloeWorkspace"
+    ok(tmp_path, "init", root)
+    file = write_file(root, "Docs/ReadMe.txt", HELLO)
+    buf = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(root), buf, len(buf))
+    if not 0 < length < len(buf) or Path(buf.value) == root:
+        pytest.skip("此卷未生成 8.3 短路径")
+
+    alias = Path(buf.value)
+    ok(alias / "Docs", "add", "readme.TXT")
+    assert ok(root, "ls-files") == "Docs/ReadMe.txt\n"
+    ok(root, "rm", alias / "Docs/ReadMe.txt")
+    assert not file.exists()
+
+
 def it_keeps_case_distinct_files_separate_on_case_sensitive_filesystems(tmp_path):
     root = init_repo(tmp_path)
     write_file(root, "ReadMe.txt", HELLO)
