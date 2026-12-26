@@ -1,6 +1,6 @@
 # 代码架构
 
-miniGit 当前主要实现集中在 [`src/libminigit.py`](../src/libminigit.py)。文件按 Git 内部机制逐段组织，而不是拆成多个 Python 包。
+Revfloe 当前主要实现集中在 [`src/librevfloe.py`](../src/librevfloe.py)。文件按 Git 内部机制逐段组织，而不是拆成多个 Python 包。
 
 架构图描述模块关系；算法的正确性、数据格式和复杂度请继续阅读[算法原理](algorithms.md)、[数据格式详解](data-formats.md)和[复杂度与性能模型](complexity.md)。
 
@@ -21,7 +21,7 @@ flowchart TD
     Status --> Ignore
 ```
 
-![miniGit 系统总览](diagrams/system-overview.svg)
+![Revfloe 系统总览](diagrams/system-overview.svg)
 
 ## 命令入口
 
@@ -36,7 +36,7 @@ init, log, ls-files, ls-tree, rev-parse, rm, show-ref, status, tag
 
 ## 仓库层
 
-`GitRepository` 表示工作区和 `.minigit`，主要函数包括：
+`GitRepository` 表示工作区和 `.revfloe`，主要函数包括：
 
 - `repo_create`：创建目录结构和默认配置
 - `repo_find`：从当前目录向父目录查找仓库

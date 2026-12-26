@@ -1,6 +1,6 @@
 # 引用与修订表达式
 
-引用是给对象 SHA-1 起的稳定名称。miniGit 当前支持 HEAD、分支、标签和短对象哈希的解析。
+引用是给对象 SHA-1 起的稳定名称。Revfloe 当前支持 HEAD、分支、标签和短对象哈希的解析。
 
 ```mermaid
 flowchart TD
@@ -32,10 +32,10 @@ ref: refs/heads/master
 
 ## 分支
 
-当前默认分支是 `master`。提交时，如果 HEAD 指向一个活动分支，miniGit 会更新：
+当前默认分支是 `master`。提交时，如果 HEAD 指向一个活动分支，Revfloe 会更新：
 
 ```text
-.minigit/refs/heads/master
+.revfloe/refs/heads/master
 ```
 
 当前命令集没有独立的 `branch` 命令，分支引用可以通过文件和 `show-ref` 观察。
@@ -45,25 +45,25 @@ ref: refs/heads/master
 创建轻量标签：
 
 ```bash
-minigit tag v1
+revfloe tag v1
 ```
 
 创建附注标签：
 
 ```bash
-minigit tag -a v2
+revfloe tag -a v2
 ```
 
 列出标签：
 
 ```bash
-minigit tag
+revfloe tag
 ```
 
 ## `show-ref`
 
 ```bash
-minigit show-ref
+revfloe show-ref
 ```
 
 它递归列出 `refs/` 下的引用，输出格式为：
@@ -76,10 +76,10 @@ minigit show-ref
 ## `rev-parse`
 
 ```bash
-minigit rev-parse HEAD
-minigit rev-parse master
-minigit rev-parse v1
-minigit rev-parse --minigit-type tree HEAD
+revfloe rev-parse HEAD
+revfloe rev-parse master
+revfloe rev-parse v1
+revfloe rev-parse --revfloe-type tree HEAD
 ```
 
 名称解析顺序包括：
@@ -94,4 +94,4 @@ minigit rev-parse --minigit-type tree HEAD
 
 ## 当前修订表达式范围
 
-miniGit 当前实现支持 `HEAD`、完整或短对象哈希、标签名、分支名和远程分支名，并支持在要求对象类型时跟随 Tag 到目标对象、跟随 Commit 到其 Tree。它不是完整的 Git revision parser；`HEAD~1`、复杂范围表达式、路径选择器和提交范围运算不属于当前实现。
+Revfloe 当前实现支持 `HEAD`、完整或短对象哈希、标签名、分支名和远程分支名，并支持在要求对象类型时跟随 Tag 到目标对象、跟随 Commit 到其 Tree。它不是完整的 Git revision parser；`HEAD~1`、复杂范围表达式、路径选择器和提交范围运算不属于当前实现。

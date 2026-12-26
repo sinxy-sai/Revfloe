@@ -7,7 +7,7 @@
 1. 在 `argsubparsers` 中注册参数。
 2. 在 `main` 的 `match` 中分派。
 3. 实现 `cmd_<name>`。
-4. 在 `spec/minigit_spec.py` 中增加行为测试，并在 `docs/commands.md` 中补充说明。
+4. 在 `spec/revfloe_spec.py` 中增加行为测试，并在 `docs/commands.md` 中补充说明。
 
 示意：
 

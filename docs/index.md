@@ -1,8 +1,13 @@
-# miniGit 文档
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/on-dark/icon.svg">
+  <img align="right" src="../assets/brand/on-light/icon.svg" alt="" width="84">
+</picture>
 
-miniGit 是一个用 Python 编写的 Git 学习项目。它通过实现对象库、索引、引用、提交和工作区状态等核心机制，帮助读者理解版本控制系统是如何工作的。
+# Revfloe 文档
 
-miniGit 使用 `.minigit` 保存仓库数据，因此可以和同一目录中的真实 `.git` 目录并存。
+Revfloe 正在用 Python 自主实现分布式版本控制系统，目标是兼容 Git 的命令用法和数据格式。当前版本支持本地对象库、索引、引用、提交和工作区状态查询。
+
+新仓库使用 `.revfloe` 保存数据，旧仓库沿用 `.minigit`。Revfloe 不会自动把 `.git` 当作自己的仓库目录。
 
 ## 文档导航
 
@@ -56,6 +61,6 @@ miniGit 使用 `.minigit` 保存仓库数据，因此可以和同一目录中的
 
 架构图和流程图以内嵌 Mermaid 代码块描述，并在对应章节中插入渲染后的 SVG/PNG 预览。图表源码和本地工具链保留在开发环境中，不上传到公开仓库。
 
-## 项目定位
+## 当前兼容范围
 
-miniGit 的目标是教学和源码阅读。它实现了 Git 的一组核心机制，但不追求替代真实 Git，也不提供远程协作、合并冲突处理或完整的对象打包能力。
+Revfloe 可以和 Git 交叉读取部分对象及索引。远程同步、合并冲突处理和对象打包仍待实现。使用前请参考[互操作性说明](compatibility.md)和[已知限制](limitations.md)。

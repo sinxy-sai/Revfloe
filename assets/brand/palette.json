@@ -1,0 +1,19 @@
+{
+  "name": "Revfloe",
+  "scheme": "Split-complementary",
+  "hue": {
+    "surface": 170,
+    "branch": 230,
+    "base": 20
+  },
+  "onLight": {
+    "surface": "#47E3C9",
+    "branch": "#111C53",
+    "base": "#FF7F3F"
+  },
+  "onDark": {
+    "surface": "#66F6DE",
+    "branch": "#192873",
+    "base": "#FF935D"
+  }
+}

@@ -1,6 +1,6 @@
 # 对象数据库
 
-对象数据库是 miniGit 保存版本内容的核心。对象由类型、长度和内容组成，再使用 SHA-1 标识。
+对象数据库是 Revfloe 保存版本内容的核心。对象由类型、长度和内容组成，再使用 SHA-1 标识。
 
 对象写入的形式化过程、复杂度和正确性不变量见[算法原理](algorithms.md)；具体字节布局见[数据格式详解](data-formats.md)。
 
@@ -14,7 +14,7 @@ flowchart TD
     Tag[Tag 对象] -->|object| Commit
 ```
 
-![miniGit 对象模型](diagrams/object-model.svg)
+![Revfloe 对象模型](diagrams/object-model.svg)
 
 ![对象写入时序](diagrams/object-write-sequence.svg)
 
@@ -38,9 +38,9 @@ flowchart TD
 Blob 保存文件的原始字节，不保存文件名。文件名由索引或 Tree 保存。
 
 ```bash
-minigit hash-object hello.txt
-minigit hash-object -w hello.txt
-minigit cat-file blob <blob-sha>
+revfloe hash-object hello.txt
+revfloe hash-object -w hello.txt
+revfloe cat-file blob <blob-sha>
 ```
 
 相同字节会得到相同 Blob SHA-1，因此两个文件可以共享同一个 Blob。
@@ -56,8 +56,8 @@ Tree 表示目录。每个 Tree 条目包含：
 Tree 使用二进制条目序列化，条目按名称排序；目录名称在排序时追加 `/`，以匹配 Git 的树排序规则。
 
 ```bash
-minigit ls-tree HEAD
-minigit ls-tree -r HEAD
+revfloe ls-tree HEAD
+revfloe ls-tree -r HEAD
 ```
 
 ## Commit
@@ -83,7 +83,7 @@ committer Test User <test@example.com> <timestamp> <timezone>
 object <commit-sha>
 type commit
 tag v1
-tagger Minigit <minigit@example.com>
+tagger Revfloe <revfloe@example.com>
 
 消息
 ```

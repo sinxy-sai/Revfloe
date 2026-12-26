@@ -1,10 +1,10 @@
 # 算法原理
 
-miniGit 的价值不只在于提供一组类似 Git 的命令，更在于它把内容寻址、不可变对象、递归数据结构、符号引用、增量状态比较和图遍历放进了一个可以运行和观察的系统。
+Revfloe 的价值不只在于提供一组类似 Git 的命令，更在于它把内容寻址、不可变对象、递归数据结构、符号引用、增量状态比较和图遍历放进了一个可以运行和观察的系统。
 
 ## 1. 内容寻址与对象不可变性
 
-miniGit 对对象计算的身份不是随机 ID，而是对象完整序列化结果的 SHA-1：
+Revfloe 对对象计算的身份不是随机 ID，而是对象完整序列化结果的 SHA-1：
 
 ```text
 payload = serialize(object)
@@ -16,7 +16,7 @@ object_id = SHA1(raw)
 对象路径由对象 ID 直接决定：
 
 ```text
-.minigit/objects/<sha[0:2]>/<sha[2:]>
+.revfloe/objects/<sha[0:2]>/<sha[2:]>
 ```
 
 这带来三个性质：
@@ -25,7 +25,7 @@ object_id = SHA1(raw)
 2. 内容变化产生新对象，提交不会修改旧 Blob、Tree 或 Commit。
 3. 对象可以通过 ID 校验，读取后重新计算哈希即可验证内容是否匹配路径。
 
-miniGit 使用 SHA-1 是为了兼容 Git 的教学格式。生产系统还需要考虑 SHA-1 碰撞攻击和哈希算法迁移问题。
+Revfloe 当前使用 SHA-1，以便和采用 SHA-1 对象格式的 Git 仓库互操作。
 
 ## 2. 对象写入算法
 
@@ -82,7 +82,7 @@ return root_tree_sha
 
 从最深目录向根目录处理，是因为父目录必须先知道子 Tree 的 SHA-1。
 
-Tree 排序不是简单的操作系统目录排序。miniGit 使用以下排序键：
+Tree 排序不是简单的操作系统目录排序。Revfloe 使用以下排序键：
 
 ```text
 regular file: filename
@@ -197,7 +197,7 @@ visit(commit):
 
 ## 8. ignore 规则是作用域查找加最后匹配胜出
 
-对相对路径，miniGit 先从最具体的父目录开始查找 scoped 规则，再查绝对规则：
+对相对路径，Revfloe 先从最具体的父目录开始查找 scoped 规则，再查绝对规则：
 
 ```text
 sub/deep/file.txt

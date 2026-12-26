@@ -1,32 +1,32 @@
 # 核心概念
 
-miniGit 的实现围绕四个区域展开：工作区、索引、对象库和引用。
+Revfloe 的实现围绕四个区域展开：工作区、索引、对象库和引用。
 
 ```mermaid
 flowchart LR
-    W[工作区] -->|minigit add| I[索引 / 暂存区]
-    I -->|minigit commit| O[对象库]
+    W[工作区] -->|revfloe add| I[索引 / 暂存区]
+    I -->|revfloe commit| O[对象库]
     O --> C[Commit]
     C --> T[Tree]
     T --> B[Blob]
     H[HEAD / 引用] --> C
 ```
 
-![miniGit 核心对象与区域](diagrams/system-overview.svg)
+![Revfloe 核心对象与区域](diagrams/system-overview.svg)
 
 ## 工作区
 
-工作区是用户实际编辑的文件目录。miniGit 会扫描工作区，用文件的元数据和内容判断文件是否被修改、删除或尚未跟踪。
+工作区是用户实际编辑的文件目录。Revfloe 会扫描工作区，用文件的元数据和内容判断文件是否被修改、删除或尚未跟踪。
 
 ## 索引
 
-索引位于 `.minigit/index`，也叫暂存区。它记录下一次提交要包含的路径、文件元数据和 Blob SHA-1。
+索引位于 `.revfloe/index`，也叫暂存区。它记录下一次提交要包含的路径、文件元数据和 Blob SHA-1。
 
-工作区的修改不会自动成为提交内容，必须先通过 `minigit add` 更新索引。
+工作区的修改不会自动成为提交内容，必须先通过 `revfloe add` 更新索引。
 
 ## 对象库
 
-对象库位于 `.minigit/objects/`。文件内容、目录结构、提交信息和附注标签都会被编码为对象，并按 SHA-1 存储。
+对象库位于 `.revfloe/objects/`。文件内容、目录结构、提交信息和附注标签都会被编码为对象，并按 SHA-1 存储。
 
 对象是不可变的：内容相同就得到相同 SHA-1，内容变化就产生新的对象。
 
@@ -74,7 +74,7 @@ refs/heads/master
 
 ## SHA-1 内容寻址
 
-miniGit 对对象计算的哈希输入不是裸文件内容，而是：
+Revfloe 对对象计算的哈希输入不是裸文件内容，而是：
 
 ```text
 <类型> <内容长度>\0<内容>
@@ -86,4 +86,4 @@ miniGit 对对象计算的哈希输入不是裸文件内容，而是：
 blob 6\0hello\n
 ```
 
-随后结果会使用 zlib 压缩并保存到 `.minigit/objects/` 下的两级路径中。
+随后结果会使用 zlib 压缩并保存到 `.revfloe/objects/` 下的两级路径中。

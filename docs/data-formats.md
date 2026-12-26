@@ -1,6 +1,6 @@
 # 数据格式详解
 
-本页说明 miniGit 使用的关键字节格式，适合需要阅读 `src/libminigit.py` 或与真实 Git 互操作的读者。
+本页说明 Revfloe 使用的关键字节格式，适合需要阅读 `src/librevfloe.py` 或与真实 Git 互操作的读者。
 
 ## Loose object
 
@@ -84,10 +84,10 @@ padding             variable
 
 整数使用大端序。flags 的低 12 位保存路径长度；`0xFFF` 表示路径至少这么长，需要继续寻找 NUL。
 
-标准 Git 索引还会在所有条目之后保存校验 trailer。miniGit 当前写入时省略该 trailer，因此 `git fsck` 可能报告问题。
+标准 Git 索引还会在所有条目之后保存校验 trailer。Revfloe 当前写入时省略该 trailer，因此 `git fsck` 可能报告问题。
 
 ## 文件权限和 Tree mode
 
 索引将 mode 拆成类型和权限；生成 Tree 时重新编码为六位八进制 ASCII，例如普通文件常见形式是 `100644`，目录是 `040000`。
 
-跨平台实现时，工作区的 `st_dev`、`st_ino` 和时间精度可能超过索引字段宽度；miniGit 在 Windows 上会对设备号和 inode 做截断处理。
+跨平台实现时，工作区的 `st_dev`、`st_ino` 和时间精度可能超过索引字段宽度；Revfloe 在 Windows 上会对设备号和 inode 做截断处理。

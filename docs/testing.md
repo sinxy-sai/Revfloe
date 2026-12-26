@@ -1,6 +1,6 @@
 # 测试说明
 
-测试位于 [`spec/minigit_spec.py`](../spec/minigit_spec.py)，使用 pytest 收集以 `it_` 开头的测试函数。
+测试位于 [`spec/revfloe_spec.py`](../spec/revfloe_spec.py)，使用 pytest 收集以 `it_` 开头的测试函数。
 
 ## 运行测试
 
@@ -22,18 +22,18 @@ python_functions = ["it_*"]
 每个测试通常分为三段：
 
 1. 数据：创建文件、仓库和配置。
-2. 执行：调用 miniGit 或真实 Git。
+2. 执行：调用 Revfloe 或真实 Git。
 3. 期望：比较输出、退出码、对象字节和落盘文件。
 
 ## 两种测试数据来源
 
-### 纯 miniGit 仓库
+### 纯 Revfloe 仓库
 
-使用 miniGit 完成 `init`、`add` 和 `commit`，再用真实 Git 读取生成结果。这类测试验证 miniGit 写出的对象、Tree、Commit 和索引是否可被 Git 读取。
+使用 Revfloe 完成 `init`、`add` 和 `commit`，再用真实 Git 读取生成结果。这类测试验证 Revfloe 写出的对象、Tree、Commit 和索引是否可被 Git 读取。
 
 ### 真实 Git 仓库
 
-先用真实 Git 创建提交，再把 `.git` 改名为 `.minigit`，让 miniGit 读取 Git 写入的数据。这类测试验证索引、ignore 规则和提交对象的读取能力。
+先用真实 Git 创建提交，再把 `.git` 改名为 `.revfloe`，让 Revfloe 读取 Git 写入的数据。这类测试验证索引、ignore 规则和提交对象的读取能力。
 
 ## 确定性数据
 

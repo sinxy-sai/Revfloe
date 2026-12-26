@@ -1,39 +1,41 @@
 # 与真实 Git 的互操作性
 
-miniGit 使用许多 Git 兼容的数据格式，因此可以和真实 Git 做局部互操作。这种兼容性是学习项目的验证手段，不代表 miniGit 已实现完整 Git 行为。
+Revfloe 与 Git 使用相同的部分对象和索引格式。下文列出了已验证的读写场景和仍有差异的部分。示例中的新仓库使用 `.revfloe`，在旧仓库中请将 `--git-dir` 指向 `.minigit`。
 
-## miniGit 写、Git 读
+## Revfloe 写、Git 读
 
 对象和提交创建后，可以使用真实 Git 查看：
 
 ```bash
-git --git-dir=.minigit cat-file -p HEAD
-git --git-dir=.minigit ls-tree HEAD
-git --git-dir=.minigit rev-list --count HEAD
+git --git-dir=.revfloe cat-file -p HEAD
+git --git-dir=.revfloe ls-tree HEAD
+git --git-dir=.revfloe rev-list --count HEAD
 ```
 
 索引也可以被真实 Git 的常用命令读取：
 
 ```bash
-git --git-dir=.minigit ls-files
+git --git-dir=.revfloe ls-files
 ```
 
-## Git 写、miniGit 读
+## Git 写、Revfloe 读
 
-可以先用真实 Git 创建仓库，再将 `.git` 改名为 `.minigit`：
+在临时目录中用 Git 创建一个测试仓库。
 
 ```bash
 git init
+echo hello > hello.txt
 git add .
 git commit -m "fixture"
+mv .git .revfloe
 ```
 
-然后在实验环境中把 `.git` 改名为 `.minigit`，用 miniGit 执行：
+把测试仓库的元数据目录改名后，就可以用 Revfloe 读取 Git 创建的索引和提交。请勿在日常使用的 Git 仓库中改名。
 
 ```bash
-minigit ls-files
-minigit status
-minigit check-ignore path
+revfloe ls-files
+revfloe status
+revfloe check-ignore path
 ```
 
 项目测试已经覆盖了读取 Git 写入的常见索引、对象、ignore 规则和提交结构。
@@ -54,13 +56,13 @@ minigit check-ignore path
 
 ### ignore 规则
 
-miniGit 的规则解析使用 Python `fnmatch` 和索引中的 `.gitignore` 内容，目录模式、全局规则和已跟踪文件的细节与完整 Git 不完全相同。
+Revfloe 的规则解析使用 Python `fnmatch` 和索引中的 `.gitignore` 内容，目录模式、全局规则和已跟踪文件的细节与完整 Git 不完全相同。
 
 ## 互操作实验原则
 
 建议将真实 Git 当作验证器：
 
 1. 用固定输入创建仓库。
-2. 用 miniGit 和 Git 分别读取同一个对象或索引。
+2. 用 Revfloe 和 Git 分别读取同一个对象或索引。
 3. 比较对象类型、树内容、引用和文件列表。
 4. 对差异记录为当前限制或待修复项。

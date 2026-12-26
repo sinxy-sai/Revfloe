@@ -37,13 +37,13 @@ HEAD 与索引的比较产生：
 
 工作区中存在、索引中不存在、且没有被 ignore 规则匹配的文件会显示为未跟踪文件。
 
-`.minigit` 目录本身不会被当作工作区文件扫描。
+扫描工作区时会跳过仓库根目录中的 `.revfloe` 和旧版 `.minigit`。
 
 ## `.gitignore`
 
 当前实现会读取：
 
-- `.minigit/info/exclude`
+- `.revfloe/info/exclude`
 - 用户级 `git/ignore`
 - 已经进入索引的 `.gitignore` 文件
 
@@ -56,8 +56,8 @@ HEAD 与索引的比较产生：
 - 根目录和子目录范围规则
 
 ```bash
-minigit add .gitignore
-minigit check-ignore build/output.o
+revfloe add .gitignore
+revfloe check-ignore build/output.o
 ```
 
 注意：当前实现的 `.gitignore` 读取语义与完整 Git 不完全相同。尤其是工作区中的 `.gitignore` 必须先进入索引后才会参与规则计算。

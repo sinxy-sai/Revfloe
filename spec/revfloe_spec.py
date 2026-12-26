@@ -1,19 +1,19 @@
-"""minigit 命令行测试:单文件,行为句用例(it_*),每个用例三段式:数据/执行/期望。
+"""revfloe 命令行测试:单文件,行为句用例(it_*),每个用例三段式:数据/执行/期望。
 
 运行: python -m pytest          (收集规则配置在 pyproject.toml: it_* 函数)
 
 每个用例三段式:
     # 数据   —— 显式摆出来的文件/仓库状态
-    # 执行   —— 跑哪条 minigit 命令
+    # 执行   —— 跑哪条 revfloe 命令
     # 期望   —— 逐字的期望输出/文件字节
 
 测试数据的两种来路:
-  1) 纯 minigit:用 minigit 自己 add/commit,对象/索引/git 都能读——
-     就用真实 git 交叉验证(命令 `git --git-dir=.minigit ...`)。
+  1) 纯 revfloe:用 revfloe 自己 add/commit,对象/索引/git 都能读——
+     就用真实 git 交叉验证(命令 `git --git-dir=.revfloe ...`)。
      (索引虽缺 20 字节 trailer,git 运行时命令照样读、`git status` 还会把
       trailer 修好写回;但 `git fsck` 报 fatal——trailer 属已知未修,见文件末尾。)
-  2) 真实 git 造夹具:git init/add/commit 后把 .git 改名 .minigit,
-     拿 git 自己的答案当期望输出,考察 minigit 能否读 git 写的索引。
+  2) 真实 git 造夹具:git init/add/commit 后把 .git 改名 .revfloe,
+     拿 git 自己的答案当期望输出,考察 revfloe 能否读 git 写的索引。
 
 确定性哈希常量(sha1("blob <len>\\0"+data) / tree 序列化),
 其中 HELLO_SHA、EMPTY_*、EMPTY_TREE_SHA 是 git 社区公认值,
@@ -29,7 +29,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-MINIGIT = ROOT / "src" / "minigit"
+REVFLOE = ROOT / "src" / "revfloe"
 
 # --------------------------------------------------------------------------
 # 测试数据(输入)与期望输出(字面量)
@@ -70,7 +70,7 @@ AUTHOR = "Test User <test@example.com>"              # 配合 fake HOME 的固�
 def fake_home_env(root):
     """为 root 所在 tmp 目录准备假 HOME(写死 .gitconfig),返回 env 字典。
 
-    目的:minigit 提交时读 ~/.gitconfig,身份固定成 AUTHOR,可逐字断言;
+    目的:revfloe 提交时读 ~/.gitconfig,身份固定成 AUTHOR,可逐字断言;
     也确保测试永远碰不到你真实的 git 配置。
     """
     home = Path(root).parent / "home"
@@ -84,13 +84,13 @@ def fake_home_env(root):
             "XDG_CONFIG_HOME": str(home / "xdg")}
 
 
-def minigit(root, *args):
-    """跑 `minigit <args>`(cwd=root),返回 (returncode, stdout文本, stderr文本)。
+def revfloe(root, *args):
+    """跑 `revfloe <args>`(cwd=root),返回 (returncode, stdout文本, stderr文本)。
 
     注:Windows 管道会把 Python 的 print 换行转成 CRLF,期望值一律按 LF 写,
-    所以这里统一归一化回来——测的是 minigit 的逻辑,不是控制台换行。
+    所以这里统一归一化回来——测的是 revfloe 的逻辑,不是控制台换行。
     """
-    p = subprocess.run([sys.executable, str(MINIGIT), *map(str, args)],
+    p = subprocess.run([sys.executable, str(REVFLOE), *map(str, args)],
                        cwd=str(root), env=fake_home_env(root), capture_output=True)
     def text(b):
         return b.decode("utf-8", errors="replace").replace("\r\n", "\n")
@@ -99,8 +99,8 @@ def minigit(root, *args):
 
 def ok(root, *args):
     """同上,但要求成功;失败时把 stdout/stderr 一起抛进断言信息。返回 stdout。"""
-    rc, out, err = minigit(root, *args)
-    assert rc == 0, f"minigit {' '.join(map(str, args))} 失败 rc={rc}\nout:\n{out}\nerr:\n{err}"
+    rc, out, err = revfloe(root, *args)
+    assert rc == 0, f"revfloe {' '.join(map(str, args))} 失败 rc={rc}\nout:\n{out}\nerr:\n{err}"
     return out
 
 
@@ -123,7 +123,7 @@ def git(cwd, *args, check=True):
 # --------------------------------------------------------------------------
 
 def init_repo(tmp_path):
-    """# 数据构造: 一个 minigit init 出来的空仓库,返回仓库根目录 Path。"""
+    """# 数据构造: 一个 revfloe init 出来的空仓库,返回仓库根目录 Path。"""
     root = tmp_path / "repo"
     root.mkdir()
     ok(root, "init", str(root))
@@ -138,7 +138,7 @@ def write_file(root, rel, content):
 
 
 def git_written_repo(tmp_path, files, message="v1", untracked=None):
-    """# 数据构造: 用真实 git 造好提交,再把 .git 改名 .minigit 交给 minigit。
+    """# 数据构造: 用真实 git 造好提交,再把 .git 改名 .revfloe 交给 revfloe。
 
     files 会全部提交;untracked 在提交后写入(保持未跟踪)。
     """
@@ -151,25 +151,25 @@ def git_written_repo(tmp_path, files, message="v1", untracked=None):
     git(root, "commit", "-m", message)
     for rel, content in (untracked or {}).items():
         write_file(root, rel, content)
-    os.rename(str(root / ".git"), str(root / ".minigit"))
+    os.rename(str(root / ".git"), str(root / ".revfloe"))
     return root
 
 
 def git_in(root, *args, check=True):
-    """真实 git 读 minigit 写的 objects/refs:`git --git-dir=<root>/.minigit ...`。"""
-    return git(root, "--git-dir", str(Path(root) / ".minigit"), *args, check=check)
+    """真实 git 读 revfloe 写的 objects/refs:`git --git-dir=<root>/.revfloe ...`。"""
+    return git(root, "--git-dir", str(Path(root) / ".revfloe"), *args, check=check)
 
 
 def index_header(root):
-    """.minigit/index 头 12 字节 -> (version, entry_count)。魔数不是 DIRC 即失败。"""
-    raw = (Path(root) / ".minigit" / "index").read_bytes()
+    """.revfloe/index 头 12 字节 -> (version, entry_count)。魔数不是 DIRC 即失败。"""
+    raw = (Path(root) / ".revfloe" / "index").read_bytes()
     assert raw[:4] == b"DIRC", f"索引魔数错误: {raw[:4]!r}"
     return int.from_bytes(raw[4:8], "big"), int.from_bytes(raw[8:12], "big")
 
 
 def index_entries(root):
     """按 DIRC v2 布局手工解包索引字节,返回 [{name,sha,perms,stage,assume,...},...]。"""
-    raw = (Path(root) / ".minigit" / "index").read_bytes()
+    raw = (Path(root) / ".revfloe" / "index").read_bytes()
     _, count = index_header(root)
     entries, pos = [], 12
     for _ in range(count):
@@ -198,15 +198,15 @@ def index_entries(root):
 
 
 def object_exists(root, sha):
-    return (Path(root) / ".minigit" / "objects" / sha[:2] / sha[2:]).is_file()
+    return (Path(root) / ".revfloe" / "objects" / sha[:2] / sha[2:]).is_file()
 
 
 def ref_text(root, ref):
-    return (Path(root) / ".minigit" / ref).read_text()
+    return (Path(root) / ".revfloe" / ref).read_text()
 
 
 def parse_status(text):
-    """把 `minigit status` 文本切成 {"branch":…, "staged":[…], "unstaged":[…], "untracked":[…]}。
+    """把 `revfloe status` 文本切成 {"branch":…, "staged":[…], "unstaged":[…], "untracked":[…]}。
 
     条目归一成 "added: hello.txt" 这样的单空格形式。
     """
@@ -250,12 +250,20 @@ def it_agrees_with_canonical_git_hashes():
 # init:建仓库与向上定位
 # ==========================================================================
 
+def it_identifies_the_cli_as_revfloe(tmp_path):
+    help_text = ok(tmp_path, "--help")
+    assert "usage: revfloe " in help_text
+    assert "Revfloe" in help_text
+
+
 def it_init_creates_the_expected_layout(tmp_path):
     # 数据: 空目录 init
     # 期望: 四个子目录;HEAD 内容逐字节 "ref: refs/heads/master\n";
     #       config 含 repositoryformatversion = 0
     root = init_repo(tmp_path)
-    gitdir = root / ".minigit"
+    gitdir = root / ".revfloe"
+    assert not (root / ".minigit").exists()
+    assert not (root / ".git").exists()
     for d in ["branches", "objects", "refs/heads", "refs/tags"]:
         assert (gitdir / d).is_dir(), f"缺目录 {d}"
     assert (gitdir / "HEAD").read_text() == "ref: refs/heads/master\n"
@@ -263,7 +271,7 @@ def it_init_creates_the_expected_layout(tmp_path):
 
 
 def it_ls_files_on_fresh_repo_prints_nothing(tmp_path):
-    # 边界: 全新仓库(还没有 .minigit/index 文件)
+    # 边界: 全新仓库(还没有 .revfloe/index 文件)
     # 期望: 退出码 0,输出为空串——空索引不是错误
     root = init_repo(tmp_path)
     assert ok(root, "ls-files") == ""
@@ -276,23 +284,47 @@ def it_finds_the_repo_from_a_subdirectory(tmp_path):
     write_file(root, "hello.txt", HELLO)
     ok(root, "add", "hello.txt")
     (root / "sub").mkdir()
-    rc, out, err = minigit(root / "sub", "ls-files")
+    rc, out, err = revfloe(root / "sub", "ls-files")
     assert rc == 0, err
     assert out == "hello.txt\n"
 
 
 def it_fails_outside_any_repository(tmp_path):
-    # 边界: cwd 往上没有任何 .minigit
-    # 期望: 非零退出,stderr 含 "No git directory."
-    rc, out, err = minigit(tmp_path, "ls-files")
-    assert rc != 0 and "No git directory" in err
+    # 边界: cwd 往上没有任何 Revfloe 仓库
+    rc, out, err = revfloe(tmp_path, "ls-files")
+    assert rc != 0 and "No Revfloe repository found." in err
+
+
+def it_uses_existing_legacy_repositories_in_place(tmp_path):
+    root = init_repo(tmp_path)
+    write_file(root, "hello.txt", HELLO)
+    ok(root, "add", "hello.txt")
+    (root / ".revfloe").rename(root / ".minigit")
+    (root / "sub").mkdir()
+
+    assert ok(root / "sub", "ls-files") == "hello.txt\n"
+    ok(root, "commit", "-m", "first")
+    assert git(root, "--git-dir=.minigit", "show", "HEAD:hello.txt")[1] == "hello\n"
+    assert revfloe(root, "init")[0] != 0
+    assert not (root / ".revfloe").exists()
+
+
+def it_prefers_revfloe_when_both_metadata_directories_exist(tmp_path):
+    root = init_repo(tmp_path)
+    write_file(root, ".minigit/HEAD", b"legacy\n")
+    write_file(root, "hello.txt", HELLO)
+    ok(root, "add", "hello.txt")
+    ok(root, "commit", "-m", "first")
+
+    assert parse_status(ok(root, "status"))["untracked"] == []
+    assert (root / ".minigit/HEAD").read_bytes() == b"legacy\n"
 
 
 def it_refuses_to_reinit_a_nonempty_repository(tmp_path):
-    # 边界: .minigit 已存在且非空
+    # 边界: .revfloe 已存在且非空
     # 期望: 非零退出,报 "is not empty"
     root = init_repo(tmp_path)
-    rc, out, err = minigit(root, "init", str(root))
+    rc, out, err = revfloe(root, "init", str(root))
     assert rc != 0 and "not empty" in err
 
 
@@ -301,7 +333,7 @@ def it_refuses_init_when_target_is_a_file(tmp_path):
     # 期望: 非零退出,报 "not a directory"
     f = tmp_path / "plain.txt"
     f.write_bytes(b"x")
-    rc, out, err = minigit(tmp_path, "init", str(f))
+    rc, out, err = revfloe(tmp_path, "init", str(f))
     assert rc != 0 and "not a directory" in err
 
 
@@ -316,13 +348,13 @@ def it_hash_object_prints_sha_without_storing(tmp_path):
     root = init_repo(tmp_path)
     write_file(root, "hello.txt", HELLO)
     assert ok(root, "hash-object", "hello.txt") == HELLO_SHA + "\n"
-    assert not (root / ".minigit" / "objects" / "ce").exists()
+    assert not (root / ".revfloe" / "objects" / "ce").exists()
 
 
 def it_hash_object_w_stores_the_loose_object(tmp_path):
     # 数据: hello.txt = "hello\n"
     # 执行: hash-object -w
-    # 期望: 同一 sha;文件 .minigit/objects/ce/0136...464a 出现
+    # 期望: 同一 sha;文件 .revfloe/objects/ce/0136...464a 出现
     root = init_repo(tmp_path)
     write_file(root, "hello.txt", HELLO)
     assert ok(root, "hash-object", "-w", "hello.txt") == HELLO_SHA + "\n"
@@ -351,17 +383,17 @@ def it_cat_file_fails_on_unknown_object(tmp_path):
     # 边界: 库里不存在的 sha
     # 期望: 非零退出,报 "No such reference"
     root = init_repo(tmp_path)
-    rc, out, err = minigit(root, "cat-file", "blob", "0" * 40)
+    rc, out, err = revfloe(root, "cat-file", "blob", "0" * 40)
     assert rc != 0 and "No such reference" in err
 
 
 def it_cat_file_fails_when_type_does_not_match(tmp_path):
     # 边界: sha 是 blob,却要求 cat-file tree
-    # 期望: 非零退出(minigit 类型跟随找不到 tree)
+    # 期望: 非零退出(revfloe 类型跟随找不到 tree)
     root = init_repo(tmp_path)
     write_file(root, "hello.txt", HELLO)
     ok(root, "add", "hello.txt")
-    rc, out, err = minigit(root, "cat-file", "tree", HELLO_SHA)
+    rc, out, err = revfloe(root, "cat-file", "tree", HELLO_SHA)
     assert rc != 0
 
 
@@ -415,7 +447,7 @@ def it_add_fails_on_missing_file(tmp_path):
     # 边界: add 一个不存在的文件
     # 期望: 非零退出
     root = init_repo(tmp_path)
-    rc, out, err = minigit(root, "add", "ghost.txt")
+    rc, out, err = revfloe(root, "add", "ghost.txt")
     assert rc != 0
 
 
@@ -424,7 +456,7 @@ def it_add_fails_on_directory(tmp_path):
     # 期望: 非零退出
     root = init_repo(tmp_path)
     (root / "adir").mkdir()
-    rc, out, err = minigit(root, "add", "adir")
+    rc, out, err = revfloe(root, "add", "adir")
     assert rc != 0
 
 
@@ -434,7 +466,7 @@ def it_add_fails_outside_the_worktree(tmp_path):
     root = init_repo(tmp_path)
     outside = tmp_path / "outside.txt"
     outside.write_bytes(HELLO)
-    rc, out, err = minigit(root, "add", str(outside))
+    rc, out, err = revfloe(root, "add", str(outside))
     assert rc != 0
 
 
@@ -467,7 +499,7 @@ def it_rm_fails_on_untracked_file(tmp_path):
     # 期望: 非零退出,报 "not in the index"
     root = init_repo(tmp_path)
     write_file(root, "loose.txt", HELLO)
-    rc, out, err = minigit(root, "rm", "loose.txt")
+    rc, out, err = revfloe(root, "rm", "loose.txt")
     assert rc != 0 and "not in the index" in err
 
 
@@ -477,7 +509,7 @@ def it_rm_fails_outside_the_worktree(tmp_path):
     root = init_repo(tmp_path)
     outside = tmp_path / "outside.txt"
     outside.write_bytes(HELLO)
-    rc, out, err = minigit(root, "rm", str(outside))
+    rc, out, err = revfloe(root, "rm", str(outside))
     assert rc != 0 and "outside of worktree" in err
 
 
@@ -501,7 +533,7 @@ def it_ls_files_verbose_prints_the_stable_fields(tmp_path):
 
 
 # ==========================================================================
-# 索引字节格式(DIRC v2):手写索引 -> minigit 读;minigit 写 -> 手工核对布局
+# 索引字节格式(DIRC v2):手写索引 -> revfloe 读;revfloe 写 -> 手工核对布局
 # ==========================================================================
 
 def it_writes_an_index_that_pads_to_eight_byte_blocks(tmp_path):
@@ -510,7 +542,7 @@ def it_writes_an_index_that_pads_to_eight_byte_blocks(tmp_path):
     root = init_repo(tmp_path)
     write_file(root, "a.txt", HELLO)          # 名字 5 字节:62+5+1=68 -> 补 4 = 72
     ok(root, "add", "a.txt")
-    raw = (root / ".minigit" / "index").read_bytes()
+    raw = (root / ".revfloe" / "index").read_bytes()
     assert len(raw) == 12 + 72                       # (时间/设备字段随机器,不比)
     assert raw[12 + 62 : 12 + 62 + 6] == b"a.txt\x00"  # 名字 + 结束符
     assert raw[12 + 68 : 12 + 72] == b"\x00\x00\x00\x00"  # 补齐字节
@@ -534,7 +566,7 @@ def it_reads_an_index_with_a_fff_byte_name(tmp_path):
         return block + b"\x00" * ((-len(block)) % 8)
 
     body = pack_entry(long_name, HELLO_SHA) + pack_entry("a.txt", NESTED_SHA)
-    (root / ".minigit" / "index").write_bytes(b"DIRC" + struct.pack(">II", 2, 2) + body)
+    (root / ".revfloe" / "index").write_bytes(b"DIRC" + struct.pack(">II", 2, 2) + body)
 
     out = ok(root, "ls-files")
     # index_read 对超长名先打一行 Notice,再接正常输出
@@ -544,7 +576,7 @@ def it_reads_an_index_with_a_fff_byte_name(tmp_path):
 def it_keeps_flags_when_writing_and_reading_back(tmp_path):
     # 边界: assume_valid / stage 标志位的序列化回环(手工打包 -> ls-files 读)
     # 数据: 一条 assume_valid=True、一条 stage=2(合并冲突条目的形态)
-    # 期望: minigit 能读(不 assert),--verbose 行里 flags 原样:
+    # 期望: revfloe 能读(不 assert),--verbose 行里 flags 原样:
     #       "stage=0 assume_valid=True" 与 "stage=8192 assume_valid=False"
     root = init_repo(tmp_path)
 
@@ -559,7 +591,7 @@ def it_keeps_flags_when_writing_and_reading_back(tmp_path):
 
     body = (pack_entry("a.txt", HELLO_SHA, 0x8000 | 5) +
             pack_entry("b.txt", NESTED_SHA, (2 << 12) | 5))
-    (root / ".minigit" / "index").write_bytes(b"DIRC" + struct.pack(">II", 2, 2) + body)
+    (root / ".revfloe" / "index").write_bytes(b"DIRC" + struct.pack(">II", 2, 2) + body)
 
     out = ok(root, "ls-files", "--verbose")
     assert "  flags: stage=0 assume_valid=True" in out
@@ -575,7 +607,7 @@ def it_first_commit_has_no_parent_and_points_at_the_right_tree(tmp_path):
     # 期望:
     #   refs/heads/master == <40hex>\n;HEAD 仍是符号引用(内容没被动)
     #   4 个对象全部落库:2 blob + 2 tree(树 sha 是字面常量!)
-    #   真实 git 交叉验证(git --git-dir=.minigit):
+    #   真实 git 交叉验证(git --git-dir=.revfloe):
     #     rev-list --count HEAD == 1;commit 对象第 1 行 "tree 35b1388c...",无 parent 行;
     #     author/committer == "Test User <test@example.com> <时间戳> +时区";消息 "first"
     root = init_repo(tmp_path)
@@ -650,7 +682,7 @@ def it_committing_everything_removed_gives_the_empty_tree(tmp_path):
 def it_log_prints_the_parent_chain_as_dot(tmp_path):
     # 场景: first <- second 两个提交后跑 log
     # 期望整段输出逐行(第二行之后):
-    #   digraph minigitlog{ /   node[shape=rect] /
+    #   digraph revfloelog{ /   node[shape=rect] /
     #   c_<s2> [label="<s2前7>: second"] / c_<s2> -> c_<s1>; / c_<s1> [label=...] / }
     root = init_repo(tmp_path)
     write_file(root, "hello.txt", HELLO)
@@ -663,7 +695,7 @@ def it_log_prints_the_parent_chain_as_dot(tmp_path):
     second = ref_text(root, "refs/heads/master").strip()
 
     expected = "\n".join([
-        "digraph minigitlog{",
+        "digraph revfloelog{",
         "  node[shape=rect]",
         f'  c_{second} [label="{second[:7]}: second"]',
         f"  c_{second} -> c_{first};",
@@ -725,7 +757,7 @@ def it_checkout_refuses_a_nonempty_target(tmp_path):
     ok(root, "add", "hello.txt")
     ok(root, "commit", "-m", "first")
     write_file(root, "out/pre-existing.txt", HELLO)
-    rc, out, err = minigit(root, "checkout", "HEAD", "out")
+    rc, out, err = revfloe(root, "checkout", "HEAD", "out")
     assert rc != 0 and "Not empty" in err
 
 
@@ -736,7 +768,7 @@ def it_checkout_refuses_a_nonempty_target(tmp_path):
 def it_rev_parse_resolves_head_tag_and_type_queries(tmp_path):
     # 数据: 单文件提交 + 轻量标签 v1
     # 期望: rev-parse HEAD == rev-parse master == rev-parse v1 == commit sha;
-    #       --minigit-type tree HEAD == 单 hello 树常量 aaa96ced...
+    #       --revfloe-type tree HEAD == 单 hello 树常量 aaa96ced...
     root = init_repo(tmp_path)
     write_file(root, "hello.txt", HELLO)
     ok(root, "add", "hello.txt")
@@ -747,7 +779,7 @@ def it_rev_parse_resolves_head_tag_and_type_queries(tmp_path):
     assert ok(root, "rev-parse", "HEAD").strip() == sha
     assert ok(root, "rev-parse", "master").strip() == sha
     assert ok(root, "rev-parse", "v1").strip() == sha
-    assert ok(root, "rev-parse", "--minigit-type", "tree", "HEAD").strip() \
+    assert ok(root, "rev-parse", "--revfloe-type", "tree", "HEAD").strip() \
         == SINGLE_HELLO_TREE_SHA
 
 
@@ -755,7 +787,7 @@ def it_rev_parse_fails_on_unknown_name(tmp_path):
     # 边界: 不存在的名字
     # 期望: 非零退出
     root = init_repo(tmp_path)
-    rc, out, err = minigit(root, "rev-parse", "nope")
+    rc, out, err = revfloe(root, "rev-parse", "nope")
     assert rc != 0
 
 
@@ -788,7 +820,7 @@ def it_annotated_tag_creates_a_peelable_tag_object(tmp_path):
     # 场景: tag -a v2
     # 期望: refs/tags/v2 是 tag 对象的 sha(≠ commit sha);
     #       git 交叉验证: cat-file tag 里 "object <commit sha>"/"type commit"/"tag v2";
-    #       rev-parse v2^{} 剥回 commit;minigit 自己也能 cat-file tag
+    #       rev-parse v2^{} 剥回 commit;revfloe 自己也能 cat-file tag
     root = init_repo(tmp_path)
     write_file(root, "hello.txt", HELLO)
     ok(root, "add", "hello.txt")
@@ -803,6 +835,8 @@ def it_annotated_tag_creates_a_peelable_tag_object(tmp_path):
     assert lines[0] == f"object {sha}"
     assert lines[1] == "type commit"
     assert lines[2] == "tag v2"
+    assert lines[3] == "tagger Revfloe <revfloe@example.com>"
+    assert lines[-1] == "Tag created by Revfloe."
     assert git_in(root, "rev-parse", "v2^{}")[1].strip() == sha
     assert f"object {sha}" in ok(root, "cat-file", "tag", tag_sha)
 
@@ -811,7 +845,7 @@ def it_annotated_tag_creates_a_peelable_tag_object(tmp_path):
 # status / check-ignore:读 git 写的索引(git 当出题人),再叠加工作区变化
 # ==========================================================================
 
-# 这个夹具的"标准答案"git 亲自给,改名 .minigit 后 minigit 必须给出同样的读法:
+# 这个夹具的"标准答案"git 亲自给,改名 .revfloe 后 revfloe 必须给出同样的读法:
 #   已跟踪并提交: .gitignore(根规则 *.tmp, !keep.tmp)、sub/.gitignore(*.log)、
 #                 foo/bar.txt、hello.txt
 #   未跟踪:       scratch.tmp(被 *.tmp 忽略) keep.tmp(被 ! 保留) notes.md
@@ -829,16 +863,16 @@ STATUS_UNTRACKED = {
     "sub/debug.log": LOGDATA,
     "sub/ok.txt": OKDATA,
 }
-EXPECTED_IGNORED = {"scratch.tmp", "sub/debug.log"}     # git 与 minigit 的公共交集
+EXPECTED_IGNORED = {"scratch.tmp", "sub/debug.log"}     # git 与 revfloe 的公共交集
 EXPECTED_UNTRACKED = {"keep.tmp", "notes.md", "sub/ok.txt"}
 
 
 def it_reads_a_git_written_index_exactly_like_git(tmp_path):
-    # 场景: git 写索引 -> 改名 .minigit;期望直接拿真实 git 的 ls-files 答案
+    # 场景: git 写索引 -> 改名 .revfloe;期望直接拿真实 git 的 ls-files 答案
     #       (索引本身是 git 写的合法文件,git 经 --git-dir 照样能读,与目录名无关)
-    # 期望: minigit 的输出与 git 逐字节相等,且等于字面量(字典序 4 条)
+    # 期望: revfloe 的输出与 git 逐字节相等,且等于字面量(字典序 4 条)
     root = git_written_repo(tmp_path, STATUS_FILES, untracked=STATUS_UNTRACKED)
-    _, expected = git(root, "--git-dir", str(root / ".minigit"),
+    _, expected = git(root, "--git-dir", str(root / ".revfloe"),
                       "--work-tree", str(root), "ls-files")
     out = ok(root, "ls-files")
     assert out == expected
@@ -846,14 +880,14 @@ def it_reads_a_git_written_index_exactly_like_git(tmp_path):
 
 
 def it_check_ignore_matches_git_on_the_common_subset(tmp_path):
-    # 场景: 对 7 个路径(2 应忽略、3 未跟踪、2 已跟踪)同时问 git 和 minigit
+    # 场景: 对 7 个路径(2 应忽略、3 未跟踪、2 已跟踪)同时问 git 和 revfloe
     # 期望: 两个实现都只判 [scratch.tmp, sub/debug.log] 被忽略
     root = git_written_repo(tmp_path, STATUS_FILES, untracked=STATUS_UNTRACKED)
     probe = ["scratch.tmp", "keep.tmp", "notes.md", "sub/debug.log", "sub/ok.txt",
              "foo/bar.txt", "hello.txt"]
-    _, git_out = git(root, "--git-dir", str(root / ".minigit"),
+    _, git_out = git(root, "--git-dir", str(root / ".revfloe"),
                      "--work-tree", str(root), "check-ignore", *probe, check=False)
-    _, out, _ = minigit(root, "check-ignore", *probe)
+    _, out, _ = revfloe(root, "check-ignore", *probe)
     assert set(git_out.split()) == EXPECTED_IGNORED
     assert set(out.split()) == EXPECTED_IGNORED
 
@@ -896,7 +930,7 @@ def it_touching_a_file_to_the_same_content_is_not_modified(tmp_path):
 
 
 def it_adding_an_ignored_file_makes_it_tracked(tmp_path):
-    # 场景: scratch.tmp 本被 *.tmp 忽略;`minigit add` 后应进暂存区
+    # 场景: scratch.tmp 本被 *.tmp 忽略;`revfloe add` 后应进暂存区
     # 期望: status 的 staged 恰为 ["added: scratch.tmp"];
     #       check-ignore 仍按规则判它"匹配 *.tmp"(书中实现只看规则不看跟踪状态,
     #       与真实 git 不同——这是有意保留的 book 行为,见 README)
@@ -905,7 +939,7 @@ def it_adding_an_ignored_file_makes_it_tracked(tmp_path):
     secs = parse_status(ok(root, "status"))
     assert secs["staged"] == ["added: scratch.tmp"]
     assert "scratch.tmp" not in secs["untracked"]
-    _, out, _ = minigit(root, "check-ignore", "scratch.tmp")
+    _, out, _ = revfloe(root, "check-ignore", "scratch.tmp")
     assert out == "scratch.tmp\n"
 
 
@@ -921,7 +955,7 @@ def it_committing_makes_status_clean_again(tmp_path):
 
 
 # ==========================================================================
-# check-ignore 的书内简化语义(纯 minigit,不对照 git)
+# check-ignore 的书内简化语义(纯 revfloe,不对照 git)
 # ==========================================================================
 
 def it_ignore_rules_come_from_the_index_not_the_disk(tmp_path):
@@ -929,11 +963,11 @@ def it_ignore_rules_come_from_the_index_not_the_disk(tmp_path):
     # 期望: check-ignore 什么都不输出——gitignore_read 只扫索引里的 .gitignore
     root = init_repo(tmp_path)
     write_file(root, ".gitignore", "*.tmp\n")
-    _, out, _ = minigit(root, "check-ignore", "a.tmp")
+    _, out, _ = revfloe(root, "check-ignore", "a.tmp")
     assert out == ""
 
     ok(root, "add", ".gitignore")   # 进索引后立刻生效
-    _, out2, _ = minigit(root, "check-ignore", "a.tmp")
+    _, out2, _ = revfloe(root, "check-ignore", "a.tmp")
     assert out2 == "a.tmp\n"
 
 
@@ -944,7 +978,7 @@ def it_negation_and_last_match_wins(tmp_path):
     root = init_repo(tmp_path)
     write_file(root, ".gitignore", "*b\n!bb\n")
     ok(root, "add", ".gitignore")
-    _, out, _ = minigit(root, "check-ignore", "ab", "bb", "bc")
+    _, out, _ = revfloe(root, "check-ignore", "ab", "bb", "bc")
     assert out == "ab\n"
 
 
@@ -955,12 +989,12 @@ def it_book_style_directory_pattern_limitation(tmp_path):
     root = init_repo(tmp_path)
     write_file(root, ".gitignore", "build/\n")
     ok(root, "add", ".gitignore")
-    _, out, _ = minigit(root, "check-ignore", "build/x.o")
+    _, out, _ = revfloe(root, "check-ignore", "build/x.o")
     assert out == ""                                   # book 行为:目录模式不生效
 
     write_file(root, ".gitignore", "build/\nbuild/*\n")
     ok(root, "add", ".gitignore")                      # 重新 add 更新索引里的规则
-    _, out, _ = minigit(root, "check-ignore", "build/x.o")
+    _, out, _ = revfloe(root, "check-ignore", "build/x.o")
     assert out == "build/x.o\n"
 
 
@@ -985,8 +1019,8 @@ def it_passes_git_fsck(tmp_path):
     assert rc == 0
 
 
-def it_git_runtime_can_read_a_minigit_written_index(tmp_path):
-    # 场景: minigit add 写了(无 trailer 的)索引,真实 git 经 --git-dir 读它
+def it_git_runtime_can_read_a_revfloe_written_index(tmp_path):
+    # 场景: revfloe add 写了(无 trailer 的)索引,真实 git 经 --git-dir 读它
     # 期望: git ls-files rc==0、输出 "hello.txt"——运行时路径不因缺 trailer 拒绝
     root = init_repo(tmp_path)
     write_file(root, "hello.txt", HELLO)
@@ -998,13 +1032,13 @@ def it_git_runtime_can_read_a_minigit_written_index(tmp_path):
 def it_git_status_rewrites_the_missing_trailer(tmp_path):
     # 场景: 无 trailer 索引被 git status 读一次后,git 用标准格式回写(自愈)
     # 期望: 回写的 index 末 20 字节 == 前文之 sha1(git 的 trailer 规则);
-    #       minigit 自己的手工解包仍能读出 hello.txt
+    #       revfloe 自己的手工解包仍能读出 hello.txt
     import hashlib
     root = init_repo(tmp_path)
     write_file(root, "hello.txt", HELLO)
     ok(root, "add", "hello.txt")
     git_in(root, "status")
-    raw = (root / ".minigit" / "index").read_bytes()
+    raw = (root / ".revfloe" / "index").read_bytes()
     assert hashlib.sha1(raw[:-20]).hexdigest() == raw[-20:].hex()
     entries, _ = index_entries(root)
     assert [e["name"] for e in entries] == ["hello.txt"]
@@ -1025,7 +1059,7 @@ def it_index_entries_stay_sorted(tmp_path):
                    strict=False)
 def it_status_works_before_the_first_commit(tmp_path):
     root = init_repo(tmp_path)
-    rc, out, err = minigit(root, "status")
+    rc, out, err = revfloe(root, "status")
     assert rc == 0
 
 

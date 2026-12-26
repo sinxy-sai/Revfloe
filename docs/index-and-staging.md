@@ -12,10 +12,10 @@ sequenceDiagram
     participant Objects as 对象库
 
     User->>Worktree: 修改文件
-    User->>Index: minigit add
+    User->>Index: revfloe add
     Index->>Objects: 写入 Blob
     Index->>Index: 更新条目
-    User->>Objects: minigit commit
+    User->>Objects: revfloe commit
     Objects->>Objects: 生成 Tree
     Objects->>Objects: 生成 Commit
 ```
@@ -43,11 +43,11 @@ sequenceDiagram
 3. 读取文件并写入 Blob 对象。
 4. 读取文件元数据。
 5. 创建新的索引条目。
-6. 将完整索引重新写回 `.minigit/index`。
+6. 将完整索引重新写回 `.revfloe/index`。
 
 ```bash
-minigit add hello.txt
-minigit add src/main.py
+revfloe add hello.txt
+revfloe add src/main.py
 ```
 
 当前 `add` 接受文件路径；目录递归添加不属于当前实现范围。
@@ -57,8 +57,8 @@ minigit add src/main.py
 列出索引中的路径：
 
 ```bash
-minigit ls-files
-minigit ls-files --verbose
+revfloe ls-files
+revfloe ls-files --verbose
 ```
 
 `--verbose` 还会显示索引版本、条目类型、权限、Blob SHA-1、时间、设备、inode 和标志。
@@ -68,7 +68,7 @@ minigit ls-files --verbose
 `rm` 同时从工作区删除文件并从索引移除条目：
 
 ```bash
-minigit rm hello.txt
+revfloe rm hello.txt
 ```
 
 如果路径不在索引中，命令会失败；实现内部提供了跳过缺失路径的参数供 `add` 重用。
@@ -90,4 +90,4 @@ root Tree
 
 ## 当前格式边界
 
-miniGit 能够读取真实 Git 写入的常见索引，也能让真实 Git 读取它生成的索引用于一般命令。但当前索引写入仍缺少标准 20 字节 trailer，完整 `git fsck` 可能报告索引损坏，详见[互操作性](compatibility.md)。
+Revfloe 能够读取真实 Git 写入的常见索引，也能让真实 Git 读取它生成的索引用于一般命令。但当前索引写入仍缺少标准 20 字节 trailer，完整 `git fsck` 可能报告索引损坏，详见[互操作性](compatibility.md)。

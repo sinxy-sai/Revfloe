@@ -1,9 +1,11 @@
-# `.minigit` 仓库目录结构
+# `.revfloe` 仓库目录结构
 
-初始化仓库后，miniGit 会创建以下结构：
+Revfloe 新建仓库时使用 `.revfloe/`。如果已有旧版 `.minigit/`，Revfloe 会直接在原目录中读写。两者同时存在时优先使用 `.revfloe/`，不会合并或迁移数据。
+
+新仓库的目录结构如下。
 
 ```text
-.minigit/
+.revfloe/
 ├── HEAD
 ├── config
 ├── description
@@ -16,7 +18,7 @@
 
 ```mermaid
 flowchart TD
-    Repo[.minigit]
+    Repo[.revfloe]
     Repo --> Head[HEAD]
     Repo --> Config[config]
     Repo --> Index[index]
@@ -27,7 +29,7 @@ flowchart TD
     Refs --> Tags[tags/]
 ```
 
-![.minigit 仓库目录结构](diagrams/repository-layout.svg)
+![.revfloe 仓库目录结构](diagrams/repository-layout.svg)
 
 ## `HEAD`
 
@@ -52,21 +54,21 @@ filemode = false
 bare = false
 ```
 
-miniGit 只接受 `repositoryformatversion = 0`。
+Revfloe 只接受 `repositoryformatversion = 0`。
 
 ## `objects/`
 
 对象路径使用 SHA-1 的前两个字符作为目录名，剩余字符作为文件名：
 
 ```text
-.minigit/objects/ce/013625030ba8dba906f756967f9e9ca394464a
+.revfloe/objects/ce/013625030ba8dba906f756967f9e9ca394464a
 ```
 
 对象文件是 zlib 压缩数据。
 
 ## `index`
 
-索引在第一次 `add` 前可能不存在。miniGit 使用 Git DirCache v2 的基本布局读取和写入索引。
+索引在第一次 `add` 前可能不存在。Revfloe 使用 Git DirCache v2 的基本布局读取和写入索引。
 
 索引包含：
 
@@ -82,7 +84,7 @@ miniGit 只接受 `repositoryformatversion = 0`。
 保存本地分支引用，例如：
 
 ```text
-.minigit/refs/heads/master
+.revfloe/refs/heads/master
 ```
 
 文件内容通常是一个提交 SHA-1。
