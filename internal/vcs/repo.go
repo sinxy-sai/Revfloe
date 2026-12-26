@@ -18,6 +18,14 @@ const metadata = ".revfloe"
 var errNoRepo = errors.New("no Revfloe or Git repository")
 
 type repo struct {
+	common    string // shared gitdir, only set for linked worktrees
+	omit      *int64
+	filter    string
+	promisor  string
+	receiving bool
+	fetching  bool
+	promises  map[string]bool
+	emptyDirs []string
 	shallow   boundary
 	pathRules *pathPolicy
 	settings  map[string]string
@@ -32,9 +40,25 @@ type repo struct {
 	packCache    *packCache
 }
 
-func exists(p string) bool              { _, err := os.Lstat(p); return err == nil }
-func isDir(p string) bool               { st, err := os.Stat(p); return err == nil && st.IsDir() }
-func (r *repo) file(name string) string { return filepath.Join(r.dir, filepath.FromSlash(name)) }
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+func isDir(p string) bool  { st, err := os.Stat(p); return err == nil && st.IsDir() }
+func (r *repo) commonDir() string {
+	if r.common != "" {
+		return r.common
+	}
+	return r.dir
+}
+func (r *repo) file(name string) string {
+	dir := r.dir
+	first, _, _ := strings.Cut(name, "/")
+	switch first {
+	case "refs", "packed-refs", "objects", "shallow", "config", "lfs", "worktrees", "modules", "revfloe.guard", "logs", "info", "hooks":
+		if name != "logs/HEAD" && name != "info/sparse-checkout" {
+			dir = r.commonDir()
+		}
+	}
+	return filepath.Join(dir, filepath.FromSlash(name))
+}
 
 func canonical(p string) (string, error) {
 	abs, err := filepath.Abs(p)
@@ -172,16 +196,23 @@ func discover(path string, walk, recovery bool) (*repo, error) {
 			if d == "" && !(exists(filepath.Join(dir, "HEAD")) && isDir(filepath.Join(dir, "objects"))) {
 				continue
 			}
+			common := ""
+			if d != "" && !isDir(dir) {
+				dir, common, err = followGitfile(dir)
+				if err != nil {
+					return nil, err
+				}
+			}
 			if !isDir(dir) || !exists(filepath.Join(dir, "HEAD")) {
 				return nil, fmt.Errorf("unsupported repository: %s", dir)
 			}
-			r := &repo{root: p, dir: dir, bare: d == ""}
+			r := &repo{root: p, dir: dir, bare: d == "", common: common}
 			if state, err := r.journalState(); err != nil {
 				return nil, err
 			} else if state == "active" && !recovery {
 				return nil, interrupted
 			}
-			if v := r.config("core", "repositoryformatversion"); v != "" && v != "0" {
+			if v := r.config("core", "repositoryformatversion"); v != "" && v != "0" && v != "1" {
 				return nil, fmt.Errorf("unsupported repository version %s", v)
 			}
 			if d == "" && strings.EqualFold(r.config("core", "bare"), "false") {
@@ -191,8 +222,11 @@ func discover(path string, walk, recovery bool) (*repo, error) {
 				r.bare = false
 				r.root = filepath.Dir(p)
 			}
-			if exists(r.file("commondir")) {
-				return nil, errors.New("linked worktrees are not supported")
+			if exists(r.file("commondir")) && common == "" {
+				return nil, errors.New("invalid linked worktree")
+			}
+			if err = r.repositoryExtensions(); err != nil {
+				return nil, err
 			}
 			if err := r.loadShallow(); err != nil && !recovery {
 				return nil, err
@@ -401,7 +435,7 @@ func (r *repo) refs() (map[string]string, error) {
 		if d.IsDir() || strings.HasSuffix(p, ".lock") {
 			return nil
 		}
-		rel, err := filepath.Rel(r.dir, p)
+		rel, err := filepath.Rel(r.commonDir(), p)
 		if err != nil {
 			return err
 		}

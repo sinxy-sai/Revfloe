@@ -175,7 +175,7 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 			}
 			switch cmd {
 			case "want":
-				if !allowed[id] {
+				if !r.allowWant(id, allowed) {
 					return errProtocol
 				}
 				wants = append(wants, id)

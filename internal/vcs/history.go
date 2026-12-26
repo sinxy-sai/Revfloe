@@ -224,7 +224,7 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 			}
 			continue
 		}
-		if e.mode != 0100644 && e.mode != 0100755 {
+		if !checkoutMode(e.mode) {
 			return fmt.Errorf("unsupported checkout mode %o: %s", e.mode, name)
 		}
 		if from[name] != e || abort || attributesChanged {
@@ -237,6 +237,12 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 		}
 		if err = r.checkPath(name); err != nil {
 			return err
+		}
+		if e.mode == 0160000 {
+			if next := to[name]; next.id != "" && next.mode != 0160000 {
+				return fmt.Errorf("submodule in the way: %s", name)
+			}
+			continue
 		}
 		if !abort {
 			if changed[name] || e != to[name] {
@@ -276,6 +282,9 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 }
 
 func (r *repo) applyFiles(from, to, attrFiles snapshot, changed map[string]bool, finish func() error) error {
+	if err := r.prefetchFiles(to, changed); err != nil {
+		return err
+	}
 	source := r.attributesFor(attrFiles, fromCheckout)
 	if r.attr != nil {
 		source.prior = r.attr.source
@@ -289,11 +298,20 @@ func (r *repo) applyFiles(from, to, attrFiles snapshot, changed map[string]bool,
 			return fmt.Errorf("overlapping checkout paths: %s", name)
 		}
 		seen[r.pathKey(name)] = true
-		if e, ok := to[name]; ok && e.mode != 0100644 && e.mode != 0100755 {
+		if e, ok := to[name]; ok && !checkoutMode(e.mode) {
 			return fmt.Errorf("unsupported checkout mode %o: %s", e.mode, name)
 		}
 	}
 	for _, name := range keys(changed) {
+		if to[name].mode == 0160000 {
+			if err := r.moduleDirectory(name); err != nil {
+				return err
+			}
+			continue
+		}
+		if from[name].mode == 0160000 && to[name].id == "" {
+			continue
+		}
 		c, err := r.watch(name, true)
 		if err != nil {
 			return err
@@ -312,6 +330,17 @@ func (r *repo) applyFiles(from, to, attrFiles snapshot, changed map[string]bool,
 		}
 		if obj.kind != "blob" {
 			return errors.New("expected blob")
+		}
+		if e.mode == 0120000 {
+			if len(obj.data) == 0 || len(obj.data) > 4096 || strings.ContainsRune(string(obj.data), 0) {
+				return fmt.Errorf("invalid symlink: %s", name)
+			}
+			mode := os.ModeSymlink
+			if !r.symlinks() {
+				mode = 0644
+			}
+			c.After = imageOf(obj.data, mode)
+			continue
 		}
 		data, err := source.checkout(name, e, obj.data)
 		if err != nil {
@@ -377,6 +406,11 @@ func (r *repo) switchBranch(name, start string, create, detach bool) error {
 			return err
 		}
 	}
+	if !detach && ref != oldRef {
+		if err = r.branchAvailable(ref); err != nil {
+			return err
+		}
+	}
 	after, err := r.files(target)
 	if err != nil {
 		return err
@@ -408,6 +442,9 @@ func (r *repo) branch(name, start string, remove bool) error {
 		return err
 	}
 	if remove {
+		if err := r.branchAvailable(ref); err != nil {
+			return err
+		}
 		if ref == head {
 			return errors.New("cannot delete the current branch")
 		}

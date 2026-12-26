@@ -15,7 +15,7 @@
 
 Revfloe 可以直接打开普通的 Git SHA-1 仓库。在本地创建分支、提交和合并，联网后可通过 SSH 或 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和 Git 协议均由 Go 实现。SSH 使用系统 OpenSSH，HTTPS 可使用已有的 Git 凭据助手。
 
-**0.8.0-dev** 支持按 refspec 选择分支和标签、批量推送、清理过期的跟踪引用，以及[浅克隆与增量加深](docs/remotes.md)。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
+**0.9.0-dev** 新增[子模块、Git LFS、部分克隆、稀疏检出和多工作树](docs/projects.md)。可以储藏修改、定位回归、追踪代码来源，也可导出归档或用 Git bundle 离线协作。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
 
 ## 安装
 
@@ -40,6 +40,8 @@ revfloe --help
 | 通过 SSH 克隆 | `revfloe clone --git git@github.com:sinxy-sai/Revfloe.git demo` |
 | 先取最近的 10 层历史 | `revfloe clone --git --depth 10 https://github.com/sinxy-sai/Revfloe.git recent` |
 | 查看默认分支与远端引用 | `revfloe ls-remote --symref origin` |
+| 按需取回文件并只检出根目录 | `revfloe clone --git --filter=blob:none --sparse https://github.com/sinxy-sai/Revfloe.git minimal` |
+| 保留现场并新建工作树 | `revfloe worktree add -b review ../review main` |
 | 创建本地共享仓库 | `revfloe init --bare -b main central.git` |
 
 ## 试一次提交与找回
@@ -118,7 +120,7 @@ revfloe gc --dry-run
 
 - 本地支持分支、标签、差异、重命名检测、[三方合并和交互式线性变基](docs/merge-rebase.md)、挑选提交和撤销。
 - `clone`、`fetch`、`pull` 和 `push` 可通过本地路径、`file://`、SSH 和 [Git Smart HTTP](docs/network.md) 使用。另支持只读 `git://`。`serve` 默认仅在本机提供只读服务，可选 TLS 和令牌认证。
-- 当前支持 SHA-1 仓库、松散对象和 Git 打包对象。Git 的拆分索引和稀疏索引在 Revfloe 首次改写时会展开为[独立索引](docs/index-and-staging.md)。SHA-256 仓库、子模块、LFS、链接工作树和外部属性过滤器尚未支持。
+- 当前支持 SHA-1 仓库、松散对象和 Git 打包对象。Git 的拆分索引和稀疏索引在 Revfloe 首次改写时会展开为[独立索引](docs/index-and-staging.md)。LFS 通过内置处理器工作。SHA-256 仓库和任意外部属性过滤器尚未支持。
 
 查看[两份工作副本的协作示例](docs/workflows.md)、[已知限制](docs/limitations.md)和[完整文档目录](docs/index.md)。
 

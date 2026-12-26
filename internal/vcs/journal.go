@@ -115,7 +115,7 @@ func (r *repo) loadTransaction(state string) (*transaction, error) {
 			if im.Hash == "" && im.Mode == 0 {
 				continue
 			}
-			if !digestName(im.Hash) || im.Mode != im.Mode.Perm() {
+			if !digestName(im.Hash) || (im.Mode != im.Mode.Perm() && (!c.Work || im.Mode != os.ModeSymlink)) {
 				return nil, errors.New("invalid transaction image")
 			}
 			if state == "done" {
@@ -168,6 +168,9 @@ func (r *repo) discardScratch() error {
 		return err
 	}
 	for _, f := range files {
+		if f.Name() == "replacement" && f.Type()&os.ModeSymlink != 0 {
+			continue
+		}
 		if !f.Type().IsRegular() || (!digestName(f.Name()) && f.Name() != "preparing" && f.Name() != "fence" && f.Name() != "replacement") {
 			return fmt.Errorf("unexpected transaction file %q", f.Name())
 		}
@@ -288,7 +291,7 @@ func (r *repo) verifyState(t *transaction, strict bool) error {
 		if err != nil {
 			return err
 		}
-		now, err := snapshotFile(p)
+		now, err := snapshotPath(p, c.Work)
 		if err != nil {
 			return err
 		}
@@ -304,7 +307,7 @@ func (r *repo) install(c *change, forward bool) error {
 	if err != nil {
 		return err
 	}
-	current, err := snapshotFile(p)
+	current, err := snapshotPath(p, c.Work)
 	if err != nil {
 		return err
 	}
@@ -331,7 +334,12 @@ func (r *repo) install(c *change, forward bool) error {
 	if err = os.Remove(temp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err = writeSynced(temp, to.data, to.Mode); err != nil {
+	if to.Mode == os.ModeSymlink && c.Work {
+		err = os.Symlink(string(to.data), temp)
+	} else {
+		err = writeSynced(temp, to.data, to.Mode)
+	}
+	if err != nil {
 		return err
 	}
 	return durableRename(temp, p)
@@ -445,6 +453,15 @@ func (r *repo) verifyRecoveryObjects(t *transaction) error {
 			for _, entries := range idx.entries {
 				for _, e := range entries {
 					if e.mode != 0160000 {
+						if view.promisor != "" && blobMode(e.mode) {
+							ok, err := view.hasObject(e.id)
+							if err != nil {
+								return err
+							}
+							if !ok && view.promised(e.id) {
+								continue
+							}
+						}
 						ids = append(ids, e.id)
 					}
 				}

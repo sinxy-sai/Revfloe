@@ -10,6 +10,7 @@ import (
 )
 
 type advertisement struct {
+	scratch      string
 	local        *repo
 	peer         *wireSession
 	head         string
@@ -27,6 +28,9 @@ func (r *repo) advertiseRemote(name string, push bool) (*advertisement, error) {
 	}
 	a := &advertisement{peeled: map[string]string{}}
 	if e.scheme == "" {
+		if !push && isBundleFile(loc) {
+			return r.loadBundle(loc, "fetch", io.Discard)
+		}
 		a.local, err = openRepo(loc, false)
 		if err != nil {
 			return nil, err
@@ -57,6 +61,10 @@ func (r *repo) advertiseRemote(name string, push bool) (*advertisement, error) {
 	return a, nil
 }
 func (a *advertisement) close() {
+	if a.scratch != "" {
+		os.RemoveAll(a.scratch)
+		a.scratch = ""
+	}
 	if a.peer != nil {
 		a.peer.abort()
 	}
@@ -271,6 +279,22 @@ func (r *repo) fetch(name string, raw []string, opt options, w io.Writer) (strin
 	if err != nil {
 		return "", err
 	}
+	if r.promisor == name {
+		d.filter = r.filter
+	}
+	if opt.has("--filter") {
+		if opt.has("--no-filter") || !validRemoteName(name) {
+			return "", errors.New("filter requires a named remote")
+		}
+		d.filter = opt["--filter"]
+		if _, err = blobLimit(d.filter); err != nil {
+			return "", err
+		}
+	}
+	if opt.has("--no-filter") {
+		d.filter = ""
+	}
+	d.fresh = opt.has("--refetch") || opt.has("--no-filter")
 	if (opt.has("--tags") || opt.has("-t")) && opt.has("--no-tags") || opt.has("--no-prune") && (opt.has("-p") || opt.has("--prune")) {
 		return "", errors.New("conflicting fetch options")
 	}
@@ -367,6 +391,26 @@ func (r *repo) fetch(name string, raw []string, opt options, w io.Writer) (strin
 		if e := r.expect("config", config); e != nil {
 			return e
 		}
+		if opt.has("--filter") {
+			if r.promisor != "" && r.promisor != name {
+				return errors.New("multiple promisor remotes not supported")
+			}
+			if err := r.changeSetting(remoteSection(name), "promisor", []string{"true"}, false); err != nil {
+				return err
+			}
+			if err := r.changeSetting(remoteSection(name), "partialclonefilter", []string{d.filter}, false); err != nil {
+				return err
+			}
+			r.filter = d.filter
+			r.promisor = name
+		} else if opt.has("--no-filter") && r.promisor == name {
+			if err := r.changeSetting(remoteSection(name), "partialclonefilter", nil, false); err != nil {
+				return err
+			}
+			r.filter = ""
+		}
+		r.receiving = d.filter != ""
+		defer func() { r.receiving = false }()
 		tips := map[string]bool{}
 		for _, id := range plan.sources {
 			tips[id] = true
@@ -377,7 +421,7 @@ func (r *repo) fetch(name string, raw []string, opt options, w io.Writer) (strin
 			if e != nil {
 				return e
 			}
-			if !found || d.requested() {
+			if !found || d.requested() || d.fresh {
 				wants[id] = true
 			}
 		}

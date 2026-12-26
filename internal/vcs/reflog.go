@@ -108,6 +108,11 @@ func (r *repo) appendLog(ref, old, next, msg string, force bool) error {
 }
 
 func (r *repo) expectRef(ref, old string) error {
+	if strings.HasPrefix(ref, headsPrefix) {
+		if err := r.branchAvailable(ref); err != nil {
+			return err
+		}
+	}
 	if err := validRef(ref); err != nil {
 		return err
 	}
@@ -223,6 +228,9 @@ func (r *repo) logName(name string) (string, error) {
 			return "", err
 		}
 		name = ref
+	}
+	if name == "stash" {
+		name = "refs/stash"
 	}
 	if name == "@" {
 		name = "HEAD"

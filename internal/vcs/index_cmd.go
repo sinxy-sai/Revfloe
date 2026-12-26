@@ -49,6 +49,11 @@ func (r *repo) updateIndex(args []string, opt options, out io.Writer) error {
 		if item.id == "" || item.intent {
 			return fmt.Errorf("expected a stage-zero tracked file: %s", p)
 		}
+		// The file may have changed while its stat cache was ignored.
+		// Clearing either flag must invalidate even same-size, same-mtime edits.
+		if item.skip && opt.has("--no-skip-worktree") || item.assume && opt.has("--no-assume-unchanged") {
+			item.stat = [10]uint32{}
+		}
 		if opt.has("--skip-worktree") || opt.has("--no-skip-worktree") {
 			item.skip = opt.has("--skip-worktree")
 		}

@@ -70,6 +70,8 @@ func (r *repo) saveShallow(b boundary) error {
 }
 
 type depthRequest struct {
+	fresh    bool
+	filter   string
 	depth    int
 	relative bool
 	since    int64
@@ -320,10 +322,14 @@ func (r *repo) shallowTransfer(dst *repo, tips []string, d depthRequest) (bounda
 	src.shallow = b
 	// A tip already on disk is not a cut point when adding missing parents.
 	var skip *repo
-	if len(dst.shallow) == 0 && !d.requested() {
+	if len(dst.shallow) == 0 && !d.requested() && !d.fresh {
 		skip = dst
 	}
-	ids, err := src.walkObjects(tips, nil, skip, false)
+	view, err := src.filtered(d.filter)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := view.walkObjects(tips, nil, skip, false)
 	if err != nil {
 		return nil, err
 	}
@@ -339,6 +345,10 @@ func (r *repo) shallowTransfer(dst *repo, tips []string, d depthRequest) (bounda
 			}
 		}
 		ids = missing
+	}
+	if d.filter != "" {
+		_, err = dst.storePack(&src, ids, standardPack())
+		return b, err
 	}
 	return b, copyObjects(&src, dst, ids)
 }
@@ -399,6 +409,11 @@ type depthNegotiation struct {
 func (d *depthNegotiation) option(line string) (bool, error) {
 	cmd, v, _ := strings.Cut(line, " ")
 	switch cmd {
+	case "filter":
+		if _, err := blobLimit(v); err != nil || d.filter != "" {
+			return true, errProtocol
+		}
+		d.filter = v
 	case "shallow":
 		if !validOID(v) || v == zeroID {
 			return true, errProtocol
@@ -468,6 +483,10 @@ func (d *depthNegotiation) negotiate(r *repo, tips []string, dst io.Writer, v2 b
 }
 
 func (d *depthNegotiation) objects(r *repo, wants []string, have map[string]bool) ([]string, error) {
+	r, filterErr := r.filtered(d.filter)
+	if filterErr != nil {
+		return nil, filterErr
+	}
 	if !d.requested() && len(d.old) == 0 && len(r.shallow) == 0 {
 		return r.sendObjects(wants, have)
 	}

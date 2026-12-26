@@ -67,6 +67,6 @@ revfloe ls-files --eol
 
 `--renormalize` 只处理已跟踪项，也会暂存范围内的删除。它允许重新处理之前保留的 CRLF，跳过通常的安全换行检查，保留磁盘文件并排除未跟踪的新文件。检查暂存差异后再提交。
 
-编码转换使用 `golang.org/x/text`。已测试 UTF-16LE 和 GBK。无法无损往返的输入、错误的 BOM 或不支持的编码都会使操作失败。Revfloe 不执行外部 clean、smudge 或 process 程序。可选过滤器会被跳过，配置为 `required` 的过滤器将阻止相应转换。使用 Git LFS 的仓库请继续用原有工具处理。
+编码转换使用 `golang.org/x/text`。已测试 UTF-16LE 和 GBK。无法无损往返的输入、错误的 BOM 或不支持的编码都会使操作失败。Revfloe 不执行外部 clean、smudge 或 process 程序。`filter=lfs` 使用[内置 LFS 处理器](projects.md)。其他可选过滤器会被跳过，配置为 `required` 的未知过滤器将阻止相应转换。
 
 参阅 Git 的[属性规则](https://git-scm.com/docs/gitattributes)、[属性查询](https://git-scm.com/docs/git-check-attr)和[配置说明](https://git-scm.com/docs/git-config)。

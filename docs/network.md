@@ -87,6 +87,12 @@ revfloe -C central.git serve --port 9443 --tls-cert server.pem --tls-key server.
 
 已有受控 SSH 或进程网关时，可以通过标准输入输出调用 `revfloe upload-pack <裸仓库>` 和 `revfloe receive-pack <裸仓库>`。两者支持 `--advertise-refs` 和 `--stateless-rpc`。调用方必须自行完成身份认证和仓库授权，尤其要限制调用写入命令的用户及路径。不要把未经校验的远端命令交给 shell。
 
+## 按需传输和大文件
+
+支持 `filter` 的远端可配合 `clone --filter=blob:none` 使用。检出时会按需取回文件对象。本机服务额外提供 `/repo.git/info/lfs/objects/batch` 和相应的对象下载、上传地址。只读模式禁止上传，TLS 令牌权限和 Git 服务一致。LFS 动作使用独立请求，不会跨来源转发仓库凭据。
+
+详细用法见[部分克隆、子模块和 LFS](projects.md)。
+
 ## 协议协商与故障排查
 
 读取默认请求 [Git 协议 v2](https://git-scm.com/docs/gitprotocol-v2) 的 `ls-refs` 和 `fetch`。SSH 通过 `GIT_PROTOCOL`、HTTP 通过 `Git-Protocol` 传递版本。旧服务可直接返回 v0 或 v1 公告。SSH 服务端未接受环境变量时通常会走 v0。推送使用 [receive-pack](https://git-scm.com/docs/gitprotocol-pack) 和 `report-status`。分支和标签可用[多条 refspec](remotes.md)一起推送，多目标推送要求服务端支持 `atomic`。客户端会核对解包状态及每个目标的回报。Revfloe 的网络接收端默认拒绝删除和非快进更新。读取端支持浅边界、深度、相对加深、日期和排除引用。

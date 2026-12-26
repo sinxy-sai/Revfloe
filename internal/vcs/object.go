@@ -122,6 +122,18 @@ func (r *repo) put(o object) (string, error) {
 }
 
 func (r *repo) read(id string) (object, error) {
+	o, err := r.readLocal(id)
+	if err != nil && r.promisor != "" {
+		if ok, e := r.hasObject(id); e == nil && !ok && r.promised(id) {
+			if e = r.hydrate([]string{id}); e != nil {
+				return object{}, e
+			}
+			return r.readLocal(id)
+		}
+	}
+	return o, err
+}
+func (r *repo) readLocal(id string) (object, error) {
 	if !validOID(id) {
 		return object{}, fmt.Errorf("invalid object ID %q", id)
 	}
@@ -209,6 +221,9 @@ func (r *repo) resolve(name string) (string, error) {
 	}
 	if strings.HasSuffix(name, "}") && strings.Contains(name, "@{") {
 		return r.resolveLog(name)
+	}
+	if name == "stash" {
+		name = "refs/stash"
 	}
 	if name == "@" {
 		name = "HEAD"
@@ -302,6 +317,9 @@ func (r *repo) resolve(name string) (string, error) {
 					}
 				}
 			}
+		}
+		if len(matches) == 0 && r.promised(name) {
+			return name, nil
 		}
 		if len(matches) > 1 {
 			return "", fmt.Errorf("ambiguous object %q", name)

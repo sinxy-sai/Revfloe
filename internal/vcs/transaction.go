@@ -25,6 +25,9 @@ func imageOf(data []byte, mode os.FileMode) fileImage {
 	if data == nil {
 		return fileImage{}
 	}
+	if mode&os.ModeSymlink != 0 {
+		return fileImage{fmt.Sprintf("%x", sha256.Sum256(data)), os.ModeSymlink, data}
+	}
 	// Windows reports only the writable bit and does not store Unix modes.
 	if runtime.GOOS == "windows" {
 		if mode&0200 != 0 {
@@ -40,13 +43,21 @@ func (im fileImage) equal(other fileImage) bool {
 	return im.Hash == other.Hash && im.Mode == other.Mode
 }
 
-func snapshotFile(path string) (fileImage, error) {
+func snapshotFile(path string) (fileImage, error) { return snapshotPath(path, false) }
+func snapshotPath(path string, work bool) (fileImage, error) {
 	st, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileImage{}, nil
 	}
 	if err != nil {
 		return fileImage{}, err
+	}
+	if work && st.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return fileImage{}, err
+		}
+		return imageOf([]byte(target), os.ModeSymlink), nil
 	}
 	if !st.Mode().IsRegular() {
 		return fileImage{}, fmt.Errorf("refusing non-regular file: %s", path)
@@ -86,7 +97,7 @@ func (r *repo) txPath(name string, work bool) (string, error) {
 		return r.work(name), nil
 	}
 	switch name {
-	case "HEAD", "index", "config", "packed-refs", "shallow", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", replayFile, "REBASE_HEAD", "FETCH_HEAD":
+	case "info/sparse-checkout", "config.worktree", "REVFLOE_BISECT", "HEAD", "index", "config", "packed-refs", "shallow", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", replayFile, "REBASE_HEAD", "FETCH_HEAD":
 	default:
 		ref := strings.TrimPrefix(name, "logs/")
 		if validRef(ref) != nil {
@@ -102,7 +113,7 @@ func (r *repo) txPath(name string, work bool) (string, error) {
 		if err == nil && (!st.IsDir() || st.Mode()&os.ModeSymlink != 0) {
 			return "", fmt.Errorf("unsafe metadata directory: %s", dir)
 		}
-		if dir == r.dir {
+		if dir == r.dir || dir == r.commonDir() {
 			break
 		}
 		if dir == filepath.Dir(dir) {
@@ -127,7 +138,7 @@ func (r *repo) watch(name string, work bool) (*change, error) {
 		}
 		return prior, nil
 	}
-	im, err := snapshotFile(p)
+	im, err := snapshotPath(p, work)
 	if err != nil {
 		return nil, err
 	}

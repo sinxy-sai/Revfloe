@@ -78,7 +78,7 @@ func (r *repo) conversion(a attributes) (conversion, error) {
 	var c conversion
 	if strings.HasPrefix(a["filter"], "=") {
 		driver := a.value("filter")
-		if r.boolean("filter \""+driver+"\"", "required", false) {
+		if driver != "lfs" && r.boolean("filter \""+driver+"\"", "required", false) {
 			return c, fmt.Errorf("required filter %q is not supported", driver)
 		}
 	}
@@ -235,6 +235,9 @@ func (r *repo) clean(name string, raw []byte, prior entry, renormalize, check bo
 	if err != nil {
 		return nil, err
 	}
+	if a.value("filter") == "lfs" && !isAttrPath(name) {
+		return r.lfsClean(bytes.NewReader(raw), int64(len(raw)), check)
+	}
 	c, err := r.conversion(a)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
@@ -282,6 +285,9 @@ func (s *attributeSource) checkout(name string, e entry, b []byte) ([]byte, erro
 	a, err := s.collect(name)
 	if err != nil {
 		return nil, err
+	}
+	if a.value("filter") == "lfs" && !isAttrPath(name) {
+		return s.r.lfsSmudge(b, true)
 	}
 	c, err := s.r.conversion(a)
 	if err != nil {

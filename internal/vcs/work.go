@@ -103,13 +103,50 @@ func (r *repo) readWork(name string, prior entry, renormalize, check bool) (entr
 	mode := uint32(0100644)
 	var data []byte
 	switch {
+	case prior.mode == 0160000 && st.IsDir():
+		if !exists(filepath.Join(file, ".git")) && !exists(filepath.Join(file, metadata)) {
+			return prior, gitlinkText(prior), nil
+		}
+		child, err := r.moduleRepo(name)
+		if err != nil {
+			return entry{}, nil, err
+		}
+		_, tip, err := child.head()
+		if err != nil || tip == "" {
+			return entry{}, nil, fmt.Errorf("no submodule commit at %s", name)
+		}
+		e := entry{0160000, tip}
+		return e, gitlinkText(e), nil
+	case st.Mode().IsRegular() && prior.mode == 0120000 && !r.symlinks():
+		mode = 0120000
+		data, err = os.ReadFile(file)
 	case st.Mode().IsRegular():
 		if r.paths().fileMode && st.Mode()&0111 != 0 || !r.paths().fileMode && prior.mode == 0100755 {
 			mode = 0100755
 		}
-		data, err = os.ReadFile(file)
-		if err == nil {
-			data, err = r.clean(name, data, prior, renormalize, check)
+		attrs, err := r.workAttrs()
+		if err != nil {
+			return entry{}, nil, err
+		}
+		a, err := attrs.collect(name)
+		if err != nil {
+			return entry{}, nil, err
+		}
+		if a.value("filter") == "lfs" && !isAttrPath(name) {
+			f, err := os.Open(file)
+			if err != nil {
+				return entry{}, nil, err
+			}
+			defer f.Close()
+			data, err = r.lfsClean(f, st.Size(), check)
+		} else {
+			data, err = os.ReadFile(file)
+			if err == nil {
+				data, err = r.clean(name, data, prior, renormalize, check)
+			}
+		}
+		if err != nil {
+			return entry{}, nil, err
 		}
 	case st.Mode()&os.ModeSymlink != 0:
 		mode = 0120000
@@ -179,6 +216,10 @@ func (r *repo) ignored(name string, cache ignoreRules) bool {
 	return match
 }
 
+func nestedRepo(p string) bool {
+	return exists(filepath.Join(p, ".git")) || exists(filepath.Join(p, metadata)) ||
+		exists(filepath.Join(p, "HEAD")) && isDir(filepath.Join(p, "objects")) && isDir(filepath.Join(p, "refs"))
+}
 func (r *repo) walk(dir string, visit func(string) error) error {
 	root := r.work(dir)
 	return filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
@@ -189,7 +230,7 @@ func (r *repo) walk(dir string, visit func(string) error) error {
 			return nil
 		}
 		if d.IsDir() {
-			if reserved(d.Name()) || exists(filepath.Join(p, ".git")) || exists(filepath.Join(p, metadata)) {
+			if reserved(d.Name()) || nestedRepo(p) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -271,6 +312,12 @@ func (r *repo) add(args []string, opt options) error {
 			return statErr
 		}
 		if statErr == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 {
+			if idx.normal(known[r.pathKey(name)]).mode == 0160000 {
+				if err = choose(name, true); err != nil {
+					return err
+				}
+				continue
+			}
 			if name != "" && (exists(r.work(name+"/.git")) || exists(r.work(name+"/"+metadata))) {
 				return fmt.Errorf("nested repository: %s", name)
 			}
@@ -280,7 +327,11 @@ func (r *repo) add(args []string, opt options) error {
 					continue
 				}
 				rec := idx.normal(orig)
-				if rec.skip || rec.assume || intent || rec.mode == 0160000 {
+				if rec.mode == 0160000 && !intent && !rec.skip {
+					chosen[k] = orig
+					continue
+				}
+				if rec.skip || rec.assume || intent {
 					continue
 				}
 				if _, found := chosen[k]; !found {
@@ -328,9 +379,11 @@ func (r *repo) add(args []string, opt options) error {
 		if intent {
 			data = []byte{}
 		}
-		e.id, err = r.put(object{"blob", data})
-		if err != nil {
-			return err
+		if e.mode != 0160000 {
+			e.id, err = r.put(object{"blob", data})
+			if err != nil {
+				return err
+			}
 		}
 		name := diskName
 		if r.paths().compose {
@@ -461,6 +514,23 @@ func (r *repo) status(out io.Writer, opt options) error {
 			}
 		}
 		x, y := difference(before[name], e), difference(e, disk)
+		if y == ' ' && e.mode == 0160000 && !list[0].skip && (exists(r.work(name+"/.git")) || exists(r.work(name+"/"+metadata))) {
+			child, err := r.moduleRepo(name)
+			if err != nil {
+				return err
+			}
+			var changes strings.Builder
+			level, _ := strconv.Atoi(opt["module-level"])
+			if level > 16 {
+				return errors.New("submodule recursion limit exceeded")
+			}
+			if err = child.status(&changes, options{"-s": "", "module-level": strconv.Itoa(level + 1)}); err != nil {
+				return err
+			}
+			if changes.Len() > 0 {
+				y = 'M'
+			}
+		}
 		if list[0].intent {
 			x = ' '
 			y = 'A'
@@ -780,14 +850,18 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 		if a.id == b.id {
 			continue
 		}
-		if a.id != "" {
+		if a.mode == 0160000 {
+			left = gitlinkText(a)
+		} else if a.id != "" {
 			o, err := r.read(a.id)
 			if err != nil {
 				return err
 			}
 			left = o.data
 		}
-		if b.id != "" && idx == nil {
+		if b.mode == 0160000 {
+			right = gitlinkText(b)
+		} else if b.id != "" && idx == nil {
 			o, err := r.read(b.id)
 			if err != nil {
 				return err

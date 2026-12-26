@@ -11,59 +11,71 @@ import (
 	"time"
 )
 
-const version = "0.8.0-dev"
+const version = "0.9.0-dev"
 
 var usage = map[string]string{
-	"upload-pack":   "[--stateless-rpc] [--advertise-refs] <bare-repository>",
-	"receive-pack":  "[--stateless-rpc] [--advertise-refs] <bare-repository>",
-	"check-attr":    "[--cached | --source revision] [-z] (-a | attr...) [--stdin | -- path...]",
-	"update-index":  "[--index-version 2|3|4 | --show-index-version | --[no-]skip-worktree | --[no-]assume-unchanged | --chmod=+x|-x] [path...]",
-	"reflog":        "[show | list | exists | write | delete | drop | expire] [options] [ref]",
-	"recover":       "[--status | --abort | --continue]",
-	"serve":         "[--port number] [--allow-push] [--tls-cert file --tls-key file] [--auth]",
-	"credential":    "<fill | approve | reject | capability>",
-	"ls-remote":     "[--symref] [--heads] [--tags] [--refs] [--exit-code] [remote | repository] [pattern...]",
-	"restore":       "[--staged] [--worktree] [--source revision | --ours | --theirs | --merge [--conflict style]] <path...>",
-	"reset":         "[--soft | --mixed | --hard] [revision]",
-	"cherry-pick":   "<commit>",
-	"revert":        "<commit>",
-	"rebase":        "[-i | --interactive] [--todo file] [--autosquash] [--onto commit] [<upstream> | --root] | --continue | --skip | --abort | --quit | --edit-todo | --show-current-patch",
-	"config":        "<key> [value]",
-	"init":          "[--git | --bare] [-b branch] [directory]",
-	"clone":         "[--git] [-b branch] [-o origin] [--depth n | --shallow-since date | --shallow-exclude ref] [--single-branch | --no-single-branch] [--no-tags] <repository> [directory]",
-	"add":           "[-A | -N | --renormalize] [-f] [--sparse] [path...]",
-	"rm":            "[-r] [--cached] [-f] <path...>",
-	"commit":        "[-m <message>] [--amend [--no-edit]]",
-	"mv":            "<source> <destination>",
-	"status":        "[-s | --short | --porcelain] [--find-renames[=n%] | --no-renames]",
-	"diff":          "[--cached] [--name-only | --name-status | --check] [-M[n%] | --no-renames] [--base | --ours | --theirs] [revision [revision]] [-- paths...]",
-	"log":           "[-g] [--oneline] [-n count] [revision]",
-	"branch":        "[--show-current | -r | -a | -d name | -rd remote/branch | -u remote/branch [name] | --unset-upstream [name] | name [start]]",
-	"switch":        "[-c name [start] | --detach revision | branch]",
-	"checkout":      "[-b name [start] | branch | revision directory | --ours | --theirs | -m] [-- paths...]",
-	"merge":         "[--ff-only | --no-ff] [--no-commit] [-X option] [-m message] <revision> | --continue | --abort | --quit",
-	"tag":           "[-a] [-m message] [name [revision]]",
-	"remote":        "[-v | add [-t branch] name url | rename old new | remove name | set-url | get-url | show | update | prune [-n] | set-head | set-branches]",
-	"fetch":         "[--all | remote [refspec...]] [--refmap=spec] [--prune] [--prune-tags] [--dry-run] [--tags | --no-tags] [--depth n | --deepen n | --unshallow]",
-	"push":          "[-u] [--atomic] [--dry-run] [--force-with-lease[=ref:expected]] [--delete | --all | --tags] [remote [refspec...]]",
-	"pull":          "[--ff-only] [--prune] [--depth n | --deepen n | --unshallow] [remote [branch]]",
-	"ls-files":      "[-s] [-u | --resolve-undo] [-v | -t] [-z] [--eol] [path...]",
-	"hash-object":   "[-w] [-t type] [--path name | --no-filters] <file>",
-	"cat-file":      "(-p | -t | -s | type) <object>",
-	"ls-tree":       "[-r] <tree-ish>",
-	"rev-parse":     "[--show-toplevel | --git-dir | --is-shallow-repository | --abbrev-ref HEAD | revision]",
-	"show-ref":      "",
-	"check-ignore":  "<path...>",
-	"merge-base":    "[--all] <revision> <revision>",
-	"fsck":          "[--no-reflogs] [--full]",
-	"count-objects": "[-v] [-H]",
-	"verify-pack":   "[-v] [pack.idx...]",
-	"repack":        "[-a] [-d] [--dry-run] [--window n] [--depth n]",
-	"prune":         "[-n] [-v] [--expire date]",
-	"gc":            "[--dry-run] [--auto] [--aggressive] [--prune date | --no-prune]",
-	"pack-objects":  "--stdout [--all | --revs] [--delta-base-offset] [--window n] [--depth n]",
-	"index-pack":    "--stdin",
-	"show":          "[revision[:path]]",
+	"submodule":       "[add [-b branch] repository [path] | init | sync | status | update [--init] [--remote] [--recursive]] [path...]",
+	"lfs":             "track | untrack | ls-files | status | fsck | fetch | pull | checkout | push [remote] [revision]",
+	"promisor":        "list | fetch",
+	"sparse-checkout": "init | set | add | list | reapply | disable [--cone | --no-cone] [directory...]",
+	"worktree":        "list [--porcelain] | add [-b branch | --detach] path [revision] | remove | lock | unlock | prune",
+	"stash":           "[push [-u] [-k] [-m message] | list | show [-p] | apply | pop | drop | clear] [stash]",
+	"clean":           "-n | -f [-d] [-x | -X] [-- paths...]",
+	"blame":           "[-L start,end] [--porcelain | --line-porcelain] [revision] -- file",
+	"bisect":          "start [bad [good...]] | good | bad | skip | reset | log | visualize | run <command> [args...]",
+	"grep":            "[-invlFc] [--cached] pattern [revision] [-- paths...]",
+	"archive":         "[--format tar|tar.gz|zip] [-o output] [--prefix prefix] revision [paths...]",
+	"bundle":          "create file (--all | revision...) | verify file | list-heads file | unbundle file",
+	"upload-pack":     "[--stateless-rpc] [--advertise-refs] <bare-repository>",
+	"receive-pack":    "[--stateless-rpc] [--advertise-refs] <bare-repository>",
+	"check-attr":      "[--cached | --source revision] [-z] (-a | attr...) [--stdin | -- path...]",
+	"update-index":    "[--index-version 2|3|4 | --show-index-version | --[no-]skip-worktree | --[no-]assume-unchanged | --chmod=+x|-x] [path...]",
+	"reflog":          "[show | list | exists | write | delete | drop | expire] [options] [ref]",
+	"recover":         "[--status | --abort | --continue]",
+	"serve":           "[--port number] [--allow-push] [--tls-cert file --tls-key file] [--auth]",
+	"credential":      "<fill | approve | reject | capability>",
+	"ls-remote":       "[--symref] [--heads] [--tags] [--refs] [--exit-code] [remote | repository] [pattern...]",
+	"restore":         "[--staged] [--worktree] [--source revision | --ours | --theirs | --merge [--conflict style]] <path...>",
+	"reset":           "[--soft | --mixed | --hard] [revision]",
+	"cherry-pick":     "<commit>",
+	"revert":          "<commit>",
+	"rebase":          "[-i | --interactive] [--todo file] [--autosquash] [--onto commit] [<upstream> | --root] | --continue | --skip | --abort | --quit | --edit-todo | --show-current-patch",
+	"config":          "<key> [value]",
+	"init":            "[--git | --bare] [-b branch] [directory]",
+	"clone":           "[--git] [--recurse-submodules] [--sparse] [--filter spec] [-n] [-b branch] [-o origin] [--depth n | --shallow-since date | --shallow-exclude ref] [--single-branch | --no-single-branch] [--no-tags] <repository> [directory]",
+	"add":             "[-A | -N | --renormalize] [-f] [--sparse] [path...]",
+	"rm":              "[-r] [--cached] [-f] <path...>",
+	"commit":          "[-m <message>] [--amend [--no-edit]]",
+	"mv":              "<source> <destination>",
+	"status":          "[-s | --short | --porcelain] [--find-renames[=n%] | --no-renames]",
+	"diff":            "[--cached] [--name-only | --name-status | --check] [-M[n%] | --no-renames] [--base | --ours | --theirs] [revision [revision]] [-- paths...]",
+	"log":             "[-g] [--oneline] [-n count] [revision]",
+	"branch":          "[--show-current | -r | -a | -d name | -rd remote/branch | -u remote/branch [name] | --unset-upstream [name] | name [start]]",
+	"switch":          "[-c name [start] | --detach revision | branch]",
+	"checkout":        "[-b name [start] | branch | revision directory | --ours | --theirs | -m] [-- paths...]",
+	"merge":           "[--ff-only | --no-ff] [--no-commit] [-X option] [-m message] <revision> | --continue | --abort | --quit",
+	"tag":             "[-a] [-m message] [name [revision]]",
+	"remote":          "[-v | add [-t branch] name url | rename old new | remove name | set-url | get-url | show | update | prune [-n] | set-head | set-branches]",
+	"fetch":           "[--filter spec] [--refetch] [--all | remote [refspec...]] [--refmap=spec] [--prune] [--prune-tags] [--dry-run] [--tags | --no-tags] [--depth n | --deepen n | --unshallow]",
+	"push":            "[-u] [--atomic] [--dry-run] [--force-with-lease[=ref:expected]] [--delete | --all | --tags] [remote [refspec...]]",
+	"pull":            "[--ff-only] [--prune] [--depth n | --deepen n | --unshallow] [remote [branch]]",
+	"ls-files":        "[-s] [-u | --resolve-undo] [-v | -t] [-z] [--eol] [path...]",
+	"hash-object":     "[-w] [-t type] [--path name | --no-filters] <file>",
+	"cat-file":        "(-p | -t | -s | type) <object>",
+	"ls-tree":         "[-r] <tree-ish>",
+	"rev-parse":       "[--show-toplevel | --git-dir | --is-shallow-repository | --abbrev-ref HEAD | revision]",
+	"show-ref":        "",
+	"check-ignore":    "<path...>",
+	"merge-base":      "[--all] <revision> <revision>",
+	"fsck":            "[--no-reflogs] [--full]",
+	"count-objects":   "[-v] [-H]",
+	"verify-pack":     "[-v] [pack.idx...]",
+	"repack":          "[-a] [-d] [--dry-run] [--window n] [--depth n]",
+	"prune":           "[-n] [-v] [--expire date]",
+	"gc":              "[--dry-run] [--auto] [--aggressive] [--prune date | --no-prune]",
+	"pack-objects":    "--stdout [--all | --revs] [--delta-base-offset] [--window n] [--depth n]",
+	"index-pack":      "--stdin",
+	"show":            "[revision[:path]]",
 }
 
 func help(out io.Writer) {
@@ -74,6 +86,8 @@ func help(out io.Writer) {
 	fmt.Fprintln(out, "History     log  reflog  show  branch  switch  checkout  merge  tag")
 	fmt.Fprintln(out, "Edit        restore  reset  revert  cherry-pick  rebase  recover")
 	fmt.Fprintln(out, "Sync        ls-remote  fetch  pull  push  credential  serve")
+	fmt.Fprintln(out, "Projects    submodule  lfs  sparse-checkout  worktree  promisor")
+	fmt.Fprintln(out, "Utilities   stash  clean  blame  bisect  grep  archive  bundle")
 	fmt.Fprintln(out, "Services    upload-pack  receive-pack")
 	fmt.Fprintln(out, "Storage     count-objects  repack  gc  prune  verify-pack  pack-objects  index-pack")
 	fmt.Fprintln(out, "Inspect     ls-files  update-index  ls-tree  cat-file  hash-object  rev-parse  show-ref  merge-base  fsck")
@@ -92,16 +106,27 @@ func (o options) get(k, def string) string {
 
 func parseOptions(cmd string, args []string) (options, []string, error) {
 	flags := map[string]string{
-		"upload-pack":  "--stateless-rpc --advertise-refs",
-		"receive-pack": "--stateless-rpc --advertise-refs",
-		"check-attr":   "--all -a --cached --source: --stdin -z",
-		"update-index": "--index-version: --show-index-version --assume-unchanged --no-assume-unchanged --skip-worktree --no-skip-worktree --chmod:",
-		"recover":      "--status --abort --continue",
-		"reflog":       "--all --single-worktree --date: --format: --pretty: --oneline -n: --max-count: --no-abbrev --dry-run --verbose --rewrite --updateref --stale-fix --expire: --expire-unreachable:",
-		"serve":        "--port: --allow-push --tls-cert: --tls-key: --auth",
-		"ls-remote":    "--heads --branches -h --tags -t --refs --symref --exit-code",
-		"restore":      "--staged -S --worktree -W --source: -s: --ours --theirs --merge -m --conflict:", "reset": "--soft --mixed --hard",
-		"init": "--git --bare -b: --initial-branch:", "clone": "--git -b: --branch: --depth: --shallow-since: --shallow-exclude: --single-branch --no-single-branch --no-tags -o: --origin:", "config": "--add --get-all --unset-all",
+		"submodule":       "--recursive --init --remote --no-fetch -b: --branch:",
+		"lfs":             "--all --dry-run -n --name-only -l --long",
+		"sparse-checkout": "--cone --no-cone --stdin --no-sparse-index",
+		"worktree":        "-b: --detach --lock --reason: --porcelain -n --dry-run",
+		"stash":           "-u --include-untracked -a --all -k --keep-index --index -m: --message: -p --patch --name-only",
+		"clean":           "-f --force -n --dry-run -d -x -X -q --quiet",
+		"blame":           "-L: -l -s -e --porcelain -p --line-porcelain --root",
+		"bisect":          "--no-checkout",
+		"grep":            "-n --line-number -i --ignore-case -v --invert-match -F --fixed-strings -E -l --files-with-matches -c --count -q --quiet -w -I --cached -e: --untracked",
+		"archive":         "-o: --output: --format: --prefix:",
+		"bundle":          "--all --branches --tags --version: -q --quiet",
+		"upload-pack":     "--stateless-rpc --advertise-refs",
+		"receive-pack":    "--stateless-rpc --advertise-refs",
+		"check-attr":      "--all -a --cached --source: --stdin -z",
+		"update-index":    "--index-version: --show-index-version --assume-unchanged --no-assume-unchanged --skip-worktree --no-skip-worktree --chmod:",
+		"recover":         "--status --abort --continue",
+		"reflog":          "--all --single-worktree --date: --format: --pretty: --oneline -n: --max-count: --no-abbrev --dry-run --verbose --rewrite --updateref --stale-fix --expire: --expire-unreachable:",
+		"serve":           "--port: --allow-push --tls-cert: --tls-key: --auth",
+		"ls-remote":       "--heads --branches -h --tags -t --refs --symref --exit-code",
+		"restore":         "--staged -S --worktree -W --source: -s: --ours --theirs --merge -m --conflict:", "reset": "--soft --mixed --hard",
+		"init": "--git --bare -b: --initial-branch:", "clone": "--git --recursive --recurse-submodules --sparse --filter: --no-checkout -n -b: --branch: --depth: --shallow-since: --shallow-exclude: --single-branch --no-single-branch --no-tags -o: --origin:", "config": "--add --get-all --unset-all",
 		"add": "-A --all -f --force --renormalize -N --intent-to-add --sparse", "rm": "-r --cached -f --force", "commit": "-m: --message: --amend --no-edit", "rebase": "-i --interactive --todo: --onto: --root --autosquash --no-autosquash -X: --strategy-option: --continue --abort --skip --quit --edit-todo --show-current-patch",
 		"status": "-s --short --porcelain --renames --no-renames --find-renames", "diff": "--cached --staged --name-only --name-status --check --find-renames --no-renames --base --ours --theirs",
 		"log": "--oneline -n: --max-count: -g --walk-reflogs", "fsck": "--no-reflogs --full",
@@ -113,7 +138,7 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 		"pack-objects":  "--stdout --revs --all --delta-base-offset --window: --depth:",
 		"index-pack":    "--stdin", "branch": "--show-current -d -r --remotes -a --all -rd -dr -u: --set-upstream-to: --unset-upstream",
 		"switch": "-c --create --detach", "checkout": "-b --detach --ours --theirs --merge -m --conflict:", "merge": "--ff-only --no-ff --no-commit --continue --abort --quit --allow-unrelated-histories -X: --strategy-option: -m: --message:", "merge-base": "--all -a",
-		"tag": "-a -m:", "remote": "-v --verbose --push -a --auto -d --delete -n --dry-run -p --prune --add -t: --track:", "push": "-u --set-upstream -d --delete --all --branches --tags --atomic -n --dry-run --force -f --force-with-lease", "pull": "--ff-only --depth: --shallow-since: --shallow-exclude: --deepen: --unshallow --update-shallow -p --prune --no-prune -P --prune-tags --no-prune-tags --tags -t --no-tags -f --force", "fetch": "--all -n --dry-run --atomic --refmap: --no-write-fetch-head -a --append --depth: --shallow-since: --shallow-exclude: --deepen: --unshallow --update-shallow -p --prune --no-prune -P --prune-tags --no-prune-tags --tags -t --no-tags -f --force",
+		"tag": "-a -m:", "remote": "-v --verbose --push -a --auto -d --delete -n --dry-run -p --prune --add -t: --track:", "push": "-u --set-upstream -d --delete --all --branches --tags --atomic -n --dry-run --force -f --force-with-lease", "pull": "--ff-only --depth: --shallow-since: --shallow-exclude: --deepen: --unshallow --update-shallow -p --prune --no-prune -P --prune-tags --no-prune-tags --tags -t --no-tags -f --force", "fetch": "--filter: --no-filter --refetch --all -n --dry-run --atomic --refmap: --no-write-fetch-head -a --append --depth: --shallow-since: --shallow-exclude: --deepen: --unshallow --update-shallow -p --prune --no-prune -P --prune-tags --no-prune-tags --tags -t --no-tags -f --force",
 		"ls-files": "--stage -s --eol -t -v -z -u --unmerged --resolve-undo", "hash-object": "-w -t: --no-filters --path:", "cat-file": "-t -s -p",
 		"ls-tree": "-r", "rev-parse": "--show-toplevel --git-dir --abbrev-ref --is-shallow-repository --revfloe-type:",
 	}
@@ -133,7 +158,7 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 			continue
 		}
 		if token == "--" {
-			if cmd == "check-attr" || cmd == "diff" {
+			if cmd == "check-attr" || cmd == "diff" || cmd == "grep" || cmd == "blame" {
 				opts["--"] = strconv.Itoa(len(argsOut))
 			}
 			argsOut = append(argsOut, args[i+1:]...)
@@ -159,6 +184,16 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 				opts["--find-renames"] = v
 				continue
 			}
+		}
+		if (cmd == "clean" || cmd == "grep" || cmd == "stash") && len(token) > 2 && token[1] != '-' {
+			for _, c := range token[1:] {
+				k := "-" + string(c)
+				if value, ok := allowed[k]; !ok || value {
+					return nil, nil, fmt.Errorf("invalid flag %s", k)
+				}
+				opts[k] = ""
+			}
+			continue
 		}
 		flag, v, inline := strings.Cut(token, "=")
 		if cmd == "push" && flag == "--force-with-lease" {
@@ -242,6 +277,13 @@ func Run(args []string, out io.Writer) error {
 		fmt.Fprintln(out, invalid)
 		return nil
 	}
+	if cmd == "bisect" && len(args) > 2 && args[1] == "run" {
+		r, err := openRepo(".", true)
+		if err != nil {
+			return err
+		}
+		return r.runBisect(args[2:], out)
+	}
 	opt, a, err := parseOptions(cmd, args[1:])
 	if err != nil {
 		return err
@@ -282,6 +324,10 @@ func Run(args []string, out io.Writer) error {
 			return invalid
 		}
 		return cloneRepo(a[0], arg(1, ""), opt, out)
+	case "bundle":
+		if len(a) > 0 && a[0] == "list-heads" {
+			return (&repo{}).bundleCommand(a, opt, out)
+		}
 	case "hash-object":
 		if len(a) != 1 {
 			return invalid
@@ -294,7 +340,7 @@ func Run(args []string, out io.Writer) error {
 	}
 	if r.bare {
 		switch cmd {
-		case "restore", "reset", "revert", "cherry-pick", "rebase", "add", "mv", "rm", "diff", "status", "switch", "checkout", "merge", "pull", "commit", "ls-files", "update-index", "check-ignore":
+		case "submodule", "sparse-checkout", "stash", "clean", "bisect", "restore", "reset", "revert", "cherry-pick", "rebase", "add", "mv", "rm", "diff", "status", "switch", "checkout", "merge", "pull", "commit", "ls-files", "update-index", "check-ignore":
 			return errors.New("a worktree is required")
 		}
 	}
@@ -307,7 +353,7 @@ func Run(args []string, out io.Writer) error {
 	execute := func(out io.Writer) error { return r.execute(cmd, opt, a, out, invalid) }
 	mutating := false
 	switch cmd {
-	case "commit", "add", "mv", "rm", "reset", "switch", "restore", "cherry-pick", "rebase", "revert", "merge":
+	case "stash", "bisect", "clean", "sparse-checkout", "commit", "add", "mv", "rm", "reset", "switch", "restore", "cherry-pick", "rebase", "revert", "merge":
 		mutating = true
 	case "update-index":
 		mutating = !opt.has("--show-index-version")
@@ -341,6 +387,13 @@ func Run(args []string, out io.Writer) error {
 	if err = r.mutate(cmd, func() error { return execute(&report) }); err != nil {
 		return err
 	}
+	for _, dir := range r.emptyDirs {
+		if r.checkPath(dir) == nil {
+			if st, e := os.Lstat(r.work(dir)); e == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 {
+				_ = os.Remove(r.work(dir))
+			}
+		}
+	}
 	_, err = io.WriteString(out, report.String())
 	return err
 }
@@ -359,6 +412,30 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 	}
 	active := strings.TrimPrefix(ref, "refs/heads/")
 	switch cmd {
+	case "submodule":
+		return r.moduleCommand(a, opt, out)
+	case "lfs":
+		return r.lfsCommand(a, opt, out)
+	case "promisor":
+		return r.promisorCommand(a, out)
+	case "sparse-checkout":
+		return r.sparseCommand(a, opt, out)
+	case "worktree":
+		return r.worktreeCommand(a, opt, out)
+	case "stash":
+		return r.stashCommand(a, opt, out)
+	case "clean":
+		return r.cleanCommand(a, opt, out)
+	case "blame":
+		return r.blameCommand(a, opt, out)
+	case "bisect":
+		return r.bisectCommand(a, opt, out)
+	case "grep":
+		return r.grepCommand(a, opt, out)
+	case "archive":
+		return r.archiveCommand(a, opt, out)
+	case "bundle":
+		return r.bundleCommand(a, opt, out)
 	case "reflog":
 		return r.reflog(opt, a, out)
 	case "serve":
@@ -382,7 +459,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		}
 		a[0] = strings.ToLower(a[0])
 		switch a[0] {
-		case "user.name", "user.email", "core.autocrlf", "core.logallrefupdates", "core.eol", "core.safecrlf", "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "core.attributesfile", "index.version", "index.skiphash", "gc.auto", "gc.autopacklimit", "gc.pruneexpire", "protocol.version", "merge.conflictstyle", "fetch.prune", "fetch.prunetags", "receive.denydeletes", "receive.denynonfastforwards", "rebase.autosquash", "merge.renames", "diff.renames", "status.renames", "diff.renamelimit", "merge.renamelimit":
+		case "lfs.url", "core.symlinks", "user.name", "user.email", "core.autocrlf", "core.logallrefupdates", "core.eol", "core.safecrlf", "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "core.attributesfile", "index.version", "index.skiphash", "gc.auto", "gc.autopacklimit", "gc.pruneexpire", "protocol.version", "merge.conflictstyle", "fetch.prune", "fetch.prunetags", "receive.denydeletes", "receive.denynonfastforwards", "rebase.autosquash", "merge.renames", "diff.renames", "status.renames", "diff.renamelimit", "merge.renamelimit":
 		default:
 			return invalid
 		}
@@ -440,7 +517,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			}
 		case "core.attributesfile":
 			a[1] = filepath.ToSlash(a[1])
-		case "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "index.skiphash":
+		case "core.symlinks", "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "index.skiphash":
 			if a[1] != "true" && a[1] != "false" {
 				return invalid
 			}
@@ -855,10 +932,19 @@ func (r *repo) export(rev, dest string) error {
 	if err = r.checkSnapshot(files); err != nil {
 		return err
 	}
+	if err = r.prefetchFiles(files, nil); err != nil {
+		return err
+	}
 	source := r.attributesFor(files, fromTree)
 	for _, name := range keys(files) {
 		e := files[name]
-		if e.mode != 0100644 && e.mode != 0100755 {
+		if e.mode == 0160000 {
+			if err = mkdirDurable(filepath.Join(root, filepath.FromSlash(name))); err != nil {
+				return err
+			}
+			continue
+		}
+		if !blobMode(e.mode) {
 			return fmt.Errorf("unsupported file: %s", name)
 		}
 		o, err := r.read(e.id)
@@ -871,6 +957,17 @@ func (r *repo) export(rev, dest string) error {
 		}
 		if exists(p) {
 			return fmt.Errorf("duplicate file: %s", name)
+		}
+		if e.mode == 0120000 {
+			if r.symlinks() {
+				err = os.Symlink(string(o.data), p)
+			} else {
+				err = os.WriteFile(p, o.data, 0644)
+			}
+			if err != nil {
+				return err
+			}
+			continue
 		}
 		data, err := source.checkout(name, e, o.data)
 		if err != nil {

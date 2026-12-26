@@ -42,8 +42,13 @@ func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, ve
 		if !verify && (item.mode == 0100644 || item.mode == 0100755 || item.mode == 0120000) {
 			continue
 		}
-		o, err := r.read(id)
+		o, err := r.readLocal(id)
 		if err != nil {
+			if verify && blobMode(item.mode) && r.promised(id) {
+				if has, e := r.hasObject(id); e == nil && !has {
+					continue
+				}
+			}
 			return nil, err
 		}
 		switch o.kind {
@@ -66,6 +71,18 @@ func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, ve
 			}
 			for _, child := range tree {
 				if child.mode != 0160000 {
+					if blobMode(child.mode) && r.omit != nil {
+						if *r.omit == 0 {
+							continue
+						}
+						o, err := r.read(child.id)
+						if err != nil {
+							return nil, err
+						}
+						if int64(len(o.data)) >= *r.omit {
+							continue
+						}
+					}
 					stack = append(stack, child)
 				}
 			}
@@ -289,6 +306,15 @@ func (r *repo) setRemoteURL(name, raw string, push bool) error {
 }
 
 func cloneRepo(src, dest string, opt options, w io.Writer) error {
+	if opt.has("-n") {
+		opt["--no-checkout"] = ""
+		delete(opt, "-n")
+	}
+	if opt.has("--filter") {
+		if _, err := blobLimit(opt["--filter"]); err != nil {
+			return err
+		}
+	}
 	native := opt.has("--git")
 	if opt.has("--single-branch") && opt.has("--no-single-branch") {
 		return errors.New("conflicting branch selection")
@@ -305,7 +331,7 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 		return err
 	}
 	loc := e.location
-	if e.scheme == "" {
+	if e.scheme == "" && !isBundleFile(loc) {
 		if _, err = openRepo(loc, false); err != nil {
 			return err
 		}
@@ -336,6 +362,30 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if opt.has("--sparse") {
+		if err = r.mutate("sparse clone", func() error { return r.sparseCommand([]string{"init"}, options{"--cone": ""}, w) }); err != nil {
+			return err
+		}
+		r.settings = nil
+	}
+	finishClone := func(err error) error {
+		if err != nil || opt.has("--no-checkout") {
+			return err
+		}
+		if opt.has("--recurse-submodules") || opt.has("--recursive") {
+			return r.updateModules(nil, options{"--init": "", "--recursive": ""}, w, 0)
+		}
+		return nil
+	}
+	checkout := func(files snapshot, finish func() error) error {
+		err := r.mutate("clone", func() error {
+			if opt.has("--no-checkout") {
+				return finish()
+			}
+			return r.transition(snapshot{}, files, nil, false, finish)
+		})
+		return finishClone(err)
+	}
 	if tag := opt["clone-tag"]; tag != "" {
 		id, err := r.commitID(tag)
 		if err != nil {
@@ -345,9 +395,7 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return r.mutate("clone", func() error {
-			return r.transition(snapshot{}, files, nil, false, func() error { return r.setHead("HEAD", "", id, "clone: from "+name) })
-		})
+		return checkout(files, func() error { return r.setHead("HEAD", "", id, "clone: from "+name) })
 	}
 	ref, err := branchRef(branch)
 	if err != nil {
@@ -371,16 +419,14 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return r.mutate("clone", func() error {
-		return r.transition(snapshot{}, files, nil, false, func() error {
-			msg := "clone: from " + name
-			if err := r.moveRef(ref, "", target, msg, false); err != nil {
-				return err
-			}
-			if err := r.setHead(ref, "", target, msg); err != nil {
-				return err
-			}
-			return r.upstream(branch, name)
-		})
+	return checkout(files, func() error {
+		msg := "clone: from " + name
+		if err := r.moveRef(ref, "", target, msg, false); err != nil {
+			return err
+		}
+		if err := r.setHead(ref, "", target, msg); err != nil {
+			return err
+		}
+		return r.upstream(branch, name)
 	})
 }

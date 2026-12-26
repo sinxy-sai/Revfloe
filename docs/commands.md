@@ -31,6 +31,29 @@
 
 SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](network.md)。
 
+## 项目、检索和离线协作
+
+| 命令 | 作用 |
+| --- | --- |
+| `clone --filter=blob:none --sparse 源 [目录]` | 延后下载文件对象，初次只检出根目录。也可选 `--filter=blob:limit=1m`、`--no-checkout`、`--recurse-submodules` |
+| `fetch --refetch [--filter 规则 或 --no-filter] [远端]` | 忽略本地已有提交重新请求对象 |
+| `promisor list`、`promisor fetch` | 列出或批量取回仍缺少的文件对象 |
+| `sparse-checkout init`、`set`、`add`、`list`、`reapply`、`disable` | 管理工作树中的可见目录，也支持 `--no-cone` 模式 |
+| `submodule add [-b 分支] 地址 [路径]` | 创建子仓库，暂存子模块配置和固定提交 |
+| `submodule update --init --recursive` | 初始化并检出指定提交。可用 `--remote`、`--no-fetch`，另有 `status`、`init` 和 `sync` |
+| `lfs track 模式`、`untrack`、`ls-files`、`status`、`fsck` | 管理追踪规则、指针和缓存内容 |
+| `lfs fetch`、`pull`、`push`、`checkout` | 下载、展开和上传 LFS 文件 |
+| `worktree add [-b 分支 或 --detach] 目录 [起点]` | 添加链接工作树。另有 `list`、`remove`、`lock`、`unlock` 和 `prune` |
+| `stash push [-u] [-k] [-m 消息]` | 储藏本地工作。用 `list`、`show`、`apply`、`pop`、`drop`、`clear` 管理记录 |
+| `clean -n [-d] [-x 或 -X] [-- 路径...]` | 预览清理范围。换成 `-f` 会实际删除文件 |
+| `grep [-invlFc] [--cached] 模式 [修订] [-- 路径...]` | 按内容搜索，支持 `-w`、`-I`、`--untracked` 和 `-q` |
+| `blame [-L 开始,结束] [修订] -- 文件` | 追踪各行的作者和来源，可选 `--line-porcelain` |
+| `bisect start [坏提交 [好提交...]]` | 用 `good`、`bad`、`skip` 逐步定位或 `run` 自动执行测试，`log` 和 `visualize` 查看进度，`reset` 退出 |
+| `archive [-o 文件] [--format 格式] [--prefix 前缀] 修订 [路径...]` | 导出 tar、tar.gz 或 zip |
+| `bundle create 文件 --all` | 生成离线传输包。也支持命名引用或增量范围，可用 `list-heads`、`verify`、`unbundle` 检查或导入 |
+
+完整工作流和适用条件见[多仓库、大文件和常用开发命令](projects.md)。
+
 ## 工作区与索引
 
 | 命令 | 作用 |

@@ -101,6 +101,12 @@ func (r *repo) installPack(pack *os.File, records []packRecord, digest []byte, v
 	if r.onCheckpoint != nil {
 		r.onCheckpoint("pack:data")
 	}
+	if r.receiving {
+		if err = write(base+".promisor", ""); err != nil {
+			return "", err
+		}
+		r.promises = nil
+	}
 	if err = publishFile(idx.Name(), base+".idx"); err != nil {
 		return "", err
 	}

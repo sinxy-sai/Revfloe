@@ -5,11 +5,12 @@
 
 # Revfloe 文档
 
-本文档针对 Go 版本 0.8.0-dev。先运行 `revfloe --version` 确认正在使用的程序。
+本文档针对 Go 版本 0.9.0-dev。先运行 `revfloe --version` 确认正在使用的程序。
 
 ## 使用 Revfloe
 
 - [安装与第一个仓库](getting-started.md)
+- [多仓库、大文件、日常开发和离线协作](projects.md)
 - [远端管理、refspec、过期清理与浅克隆](remotes.md)
 - [文件改名、合并冲突与交互式变基](merge-rebase.md)
 - [SSH、HTTPS 与 Git 网络协议](network.md)

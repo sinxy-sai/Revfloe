@@ -11,6 +11,11 @@
 | [index_cmd.go](../internal/vcs/index_cmd.go)、[split_index.go](../internal/vcs/split_index.go)、[resolve_undo.go](../internal/vcs/resolve_undo.go) | 索引命令、共享条目与冲突解决记录 |
 | [attributes.go](../internal/vcs/attributes.go)、[convert.go](../internal/vcs/convert.go) | 属性优先级、文本识别、换行、标识符及字符编码 |
 | [paths.go](../internal/vcs/paths.go)、[sparse.go](../internal/vcs/sparse.go) | 路径等价性、文件系统规则和稀疏路径选择 |
+| [worktree.go](../internal/vcs/worktree.go)、[submodule.go](../internal/vcs/submodule.go) | 共享对象与引用、独立工作树、gitfile、子模块配置和固定提交 |
+| [partial.go](../internal/vcs/partial.go) | 过滤条件、承诺对象识别、批量按需获取、服务端检查可达性 |
+| [lfs.go](../internal/vcs/lfs.go)、[lfs_transfer.go](../internal/vcs/lfs_transfer.go)、[lfs_server.go](../internal/vcs/lfs_server.go) | 指针编解码、对象缓存、Batch 客户端及本机读写服务 |
+| [stash.go](../internal/vcs/stash.go)、[bisect.go](../internal/vcs/bisect.go)、[search.go](../internal/vcs/search.go) | 储藏、清理、回归二分、内容检索和逐行追溯 |
+| [archive.go](../internal/vcs/archive.go)、[bundle.go](../internal/vcs/bundle.go) | 快照归档、离线仓库生成、验证与导入 |
 | [work.go](../internal/vcs/work.go) | 暂存、移除、忽略规则、状态及差异 |
 | [history.go](../internal/vcs/history.go)、[undo.go](../internal/vcs/undo.go) | 提交图、检出、合并流程、恢复、重置和单提交重放 |
 | [rename.go](../internal/vcs/rename.go)、[merge.go](../internal/vcs/merge.go) | 文件改名、递归合并基、路径对齐和三方合并 |

@@ -55,6 +55,10 @@ func (r *repo) serviceHandler(writable bool, auth *serviceAuth) http.Handler {
 			http.Error(w, "local clients only", http.StatusForbidden)
 			return
 		}
+		if strings.HasPrefix(req.URL.Path, lfsRoute) {
+			r.serveLFS(w, req, writable, auth)
+			return
+		}
 		adv := req.Method == "GET" && req.URL.Path == "/repo.git/info/refs"
 		var service string
 		if adv {
@@ -162,7 +166,7 @@ func (r *repo) publicRefs(includeHEAD bool) (map[string]string, string, error) {
 
 func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
 	if wireVersion == 2 {
-		return []byte(packet("version 2\n") + packet("agent=Revfloe/"+version+"\n") + packet("ls-refs=unborn\n") + packet("fetch=shallow\n") + packet("object-format=sha1\n") + "0000"), nil
+		return []byte(packet("version 2\n") + packet("agent=Revfloe/"+version+"\n") + packet("ls-refs=unborn\n") + packet("fetch=shallow filter\n") + packet("object-format=sha1\n") + "0000"), nil
 	}
 	upload := service == "git-upload-pack"
 	refs, head, err := r.publicRefs(upload)
@@ -171,7 +175,7 @@ func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
 	}
 	caps := "report-status ofs-delta atomic delete-refs"
 	if upload {
-		caps = "multi_ack_detailed ofs-delta side-band-64k no-progress include-tag shallow deepen-relative deepen-since deepen-not"
+		caps = "multi_ack_detailed ofs-delta side-band-64k no-progress include-tag shallow deepen-relative deepen-since deepen-not filter allow-reachable-sha1-in-want"
 		if head != "HEAD" {
 			caps += " symref=HEAD:" + head
 		}

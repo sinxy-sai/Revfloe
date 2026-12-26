@@ -45,6 +45,15 @@ func (r *repo) roots(logs, operationState bool) ([]string, error) {
 			for _, items := range list {
 				for _, item := range items {
 					if item.mode != 0160000 {
+						if r.promisor != "" && blobMode(item.mode) {
+							ok, err := r.hasObject(item.id)
+							if err != nil {
+								return nil, err
+							}
+							if !ok && r.promised(item.id) {
+								continue
+							}
+						}
 						add(item.id)
 					}
 				}
@@ -97,7 +106,7 @@ func (r *repo) roots(logs, operationState bool) ([]string, error) {
 func (r *repo) maintenanceSafe() error {
 	// Refuse deletion when another workspace, an alternate store, or a
 	// foreign maintenance mechanism may know about roots we cannot see.
-	for _, name := range []string{replayFile, "worktrees", "rebase-apply", "rebase-merge", "sequencer", "objects/info/alternates", "objects/pack/multi-pack-index", "objects/pack/multi-pack-index.d", "gc.pid", "index.lock", "HEAD.lock", "packed-refs.lock", "shallow.lock"} {
+	for _, name := range []string{bisectFile, replayFile, "worktrees", "rebase-apply", "rebase-merge", "sequencer", "objects/info/alternates", "objects/pack/multi-pack-index", "objects/pack/multi-pack-index.d", "gc.pid", "index.lock", "HEAD.lock", "packed-refs.lock", "shallow.lock"} {
 		if _, err := os.Lstat(r.file(name)); !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("maintenance blocked by %s", name)
 		}

@@ -9,6 +9,9 @@ import (
 
 func main() {
 	if err := vcs.Run(os.Args[1:], os.Stdout); err != nil {
+		if err == vcs.ErrNoMatch {
+			os.Exit(1)
+		}
 		if err == vcs.ErrNoMatchingRefs {
 			os.Exit(2)
 		}

@@ -308,6 +308,18 @@ func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary,
 		}
 		lines = append(lines, "deepen-not "+ref)
 	}
+	if d.filter != "" {
+		if s.version == 2 && !s.feature("fetch", "filter") || s.version != 2 && !s.supports("filter") {
+			return errors.New("remote does not support partial clone filters")
+		}
+		if s.version != 2 {
+			lines[0] += " filter"
+		}
+		lines = append(lines, "filter "+d.filter)
+	}
+	if d.fresh {
+		clear(have)
+	}
 	firstHave := len(lines)
 	for _, id := range keys(have) {
 		lines = append(lines, "have "+id)

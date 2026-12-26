@@ -295,6 +295,11 @@ func (r *repo) push(remote, active string, raw []string, opt options, w io.Write
 		}
 	}
 	dry := opt.has("-n") || opt.has("--dry-run")
+	if !dry && len(changed) > 0 {
+		if err = r.pushLFS(remote, tips, a.refs); err != nil {
+			return err
+		}
+	}
 	if dry || len(changed) == 0 {
 		if err = a.finish(); err != nil {
 			return err

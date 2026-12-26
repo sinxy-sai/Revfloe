@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func compareGit(t *testing.T, dir string, args ...string) {
@@ -65,6 +67,38 @@ func TestIndexVersionsAndFlags(t *testing.T) {
 	runAt(t, d, "add", "also")
 	equal(t, git(t, d, "show", ":also"), "another")
 	git(t, d, "fsck", "--strict")
+}
+
+func TestIndexRecheckUnmaskedFiles(t *testing.T) {
+	_, src := projectFixture(t)
+	file := filepath.Join(src, "root")
+	stamp := time.Unix(1700000000, 0)
+	for _, flag := range []string{"assume-unchanged", "skip-worktree"} {
+		save(t, src, "root", "base\n")
+		if err := os.Chtimes(file, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		git(t, src, "add", "root")
+		runAt(t, src, "update-index", "--"+flag, "root")
+		save(t, src, "root", "edit\n")
+		if err := os.Chtimes(file, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		runAt(t, src, "update-index", "--no-"+flag, "root")
+		r, err := openRepo(src, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx, err := r.readIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if idx.normal("root").stat[2] != 0 || idx.normal("root").stat[9] != 0 {
+			t.Fatal("stale timestamp or size retained")
+		}
+		equal(t, git(t, src, "status", "--short"), " M root")
+		equal(t, runAt(t, src, "status", "--short"), " M root")
+	}
 }
 
 func TestGitSplitIndex(t *testing.T) {

@@ -141,7 +141,7 @@ func (r *repo) uploadRequest(src io.Reader, dst io.Writer, stateful bool) error 
 		}
 		id := fields[1]
 		switch {
-		case fields[0] == "want" && !negotiating && allowed[id]:
+		case fields[0] == "want" && !negotiating && r.allowWant(id, allowed):
 			wants = append(wants, id)
 			for _, cap := range fields[2:] {
 				switch cap {

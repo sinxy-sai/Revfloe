@@ -30,6 +30,16 @@ go vet ./...
 | [reflog_test.go](../internal/vcs/reflog_test.go) | 与 Git 双向核对日志、日期定位、过期、删除、裸仓库策略和远端同步 |
 | [transaction_test.go](../internal/vcs/transaction_test.go) | 子进程退出、二次中断、锁归属、备份损坏、外部编辑、多个引用和空文件 |
 
+## 验证项目和日常命令
+
+```sh
+go test ./internal/vcs -run 'Test(Project|Partial|LFS|Utility|Exchange|IndexRecheck)' -count=1 -v
+```
+
+[项目互操作测试](../internal/vcs/projects_test.go)使用临时的工作树、子模块和部分克隆，覆盖 SSH 子进程和 HTTP 服务。若本机安装了 git-lfs，还会核对实际指针、缓存和从 Revfloe 服务下载的内容。未获得符号链接权限的平台会验证链接文本回退模式。
+
+[日常命令测试](../internal/vcs/utilities_test.go)覆盖储藏、清理、本地改动保护、手动和自动二分、跨改名追溯、搜索、归档读取，以及 Git bundle 双向传输和损坏检查。
+
 ## 单独验证工作区兼容性
 
 ```sh

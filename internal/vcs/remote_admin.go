@@ -8,6 +8,21 @@ import (
 	"strings"
 )
 
+func sparseOnlyConfig(file string) bool {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, _, _ := strings.Cut(line, "=")
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "", "[core]", "[index]", "sparsecheckout", "sparsecheckoutcone", "sparse":
+		default:
+			return false
+		}
+	}
+	return true
+}
 func validRemoteName(name string) bool {
 	return name != "" && !strings.HasPrefix(name, "-") && !strings.ContainsAny(name, "/\"#;]") && !unsafeText(name) && validRef(remotesPrefix+name) == nil
 }
@@ -33,7 +48,7 @@ func (r *repo) remoteNames() ([]string, error) {
 // Rewrite the watched image, so multiple edits in the same transaction
 // compose instead of overwriting each other. Leave unrelated rows intact.
 func (r *repo) editConfig(edit func(section, key, value, line string) string, tail string) error {
-	if r.boolean("extensions", "worktreeconfig", false) && exists(r.file("config.worktree")) {
+	if r.boolean("extensions", "worktreeconfig", false) && exists(r.file("config.worktree")) && !sparseOnlyConfig(r.file("config.worktree")) {
 		return errors.New("cannot rewrite split worktree configuration")
 	}
 	c, err := r.watch("config", false)
