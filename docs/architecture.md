@@ -11,15 +11,18 @@
 | [work.go](../internal/vcs/work.go) | 暂存、移除、忽略规则、状态及差异 |
 | [history.go](../internal/vcs/history.go)、[lines.go](../internal/vcs/lines.go) | 提交图、合并、文件替换和错误回滚 |
 | [undo.go](../internal/vcs/undo.go) | 恢复、重置、提交重放和线性变基 |
+| [reflog.go](../internal/vcs/reflog.go)、[reflog_cmd.go](../internal/vcs/reflog_cmd.go) | 引用更新、日志读写、时间选择和清理 |
+| [transaction.go](../internal/vcs/transaction.go)、[journal.go](../internal/vcs/journal.go) | 记录变更前后的状态、持久化清单、校验、恢复和清理 |
+| [guard_windows.go](../internal/vcs/guard_windows.go)、[guard_unix.go](../internal/vcs/guard_unix.go) | 平台文件锁和重命名持久化 |
 | [pack.go](../internal/vcs/pack.go) | 读取包索引、重建差分、生成和接收 pack |
 | [remote.go](../internal/vcs/remote.go) | 对象遍历、本地传输、克隆、推送与拉取 |
 | [http.go](../internal/vcs/http.go)、[server.go](../internal/vcs/server.go) | Smart HTTP 客户端与回环服务 |
 
 ## 三条执行路径
 
-**创建提交。** `add` 将磁盘内容保存为 blob 并写入索引。`commit` 从索引重建树，写 commit，最后检查引用原值并替换分支文件。
+**创建提交。** `add` 将磁盘内容保存为 blob 并写入索引。`commit` 从索引重建树，写 commit，随后将分支、HEAD 对应的日志和合并状态变动交给同一事务。
 
-**更新工作区。** 分支切换、快进和重放先准备目标快照。`transition` 核对索引及磁盘，`applyFiles` 预读文件和备份，最后执行索引与引用更新。已报告的错误会触发回滚尝试。
+**更新工作区。** 分支切换、快进和重放先准备目标快照。`transition` 核对索引及磁盘，`applyFiles` 预读文件和备份，最后执行索引与引用更新。写入错误触发回滚，进程退出后可通过 [recover](recovery.md) 完成或撤回同一份清单。
 
 **同步仓库。** `fetch` 解析远端引用，选择本地缺少的目标，按传输方式复制对象或解包。验证可达对象后移动跟踪引用。`pull` 进一步合并到当前分支。
 

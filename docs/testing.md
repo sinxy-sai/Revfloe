@@ -15,6 +15,16 @@ go vet ./...
 | [lines_test.go](../internal/vcs/lines_test.go) | 三方文本编辑及取消合并时保留无关文件 |
 | [transport_test.go](../internal/vcs/transport_test.go) | Git 作为 HTTP 服务端、无 Git 运行、损坏的对象、索引和差分 |
 | [server_test.go](../internal/vcs/server_test.go) | Git 作为客户端，访问 Revfloe 回环服务并测试拒绝写入 |
+| [reflog_test.go](../internal/vcs/reflog_test.go) | 与 Git 双向核对日志、日期定位、过期、删除、裸仓库策略和远端同步 |
+| [transaction_test.go](../internal/vcs/transaction_test.go) | 子进程退出、二次中断、锁归属、备份损坏、外部编辑、多个引用和空文件 |
+
+## 单独验证恢复
+
+```sh
+go test ./internal/vcs -run 'TestCrash|TestRecovery|TestForeignLocks|TestFetchAllOrNothing|TestReflog' -v -count=1
+```
+
+测试子进程在指定的写入节点直接退出，跳过程序的正常清理。父进程重新打开临时仓库，比较文件字节、索引、引用和日志。该测试验证程序中断，不模拟硬盘断电。
 
 ## 单独排查协议
 

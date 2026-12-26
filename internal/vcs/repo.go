@@ -16,10 +16,12 @@ import (
 const metadata = ".revfloe"
 
 type repo struct {
-	root   string
-	dir    string
-	bare   bool
-	packed map[string]packLocation
+	tx           *transaction
+	onCheckpoint func(string)
+	root         string
+	dir          string
+	bare         bool
+	packed       map[string]packLocation
 }
 
 func exists(p string) bool              { _, err := os.Lstat(p); return err == nil }
@@ -82,28 +84,18 @@ func branchRef(name string) (string, error) {
 	return ref, validRef(ref)
 }
 
-// A sibling lock is also the replacement file. Never remove a lock we did not create.
-func atomicFile(path string, data []byte, check func() error) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+// Initialization and immutable objects use unique temporary files. A process
+// killed before rename must not leave a stale <oid>.lock blocking retries.
+func atomicFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := mkdirDurable(dir); err != nil {
 		return err
 	}
-	temp := path + ".lock"
-	f, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	f, err := os.CreateTemp(dir, "tmp_revfloe_")
 	if err != nil {
 		return err
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			f.Close()
-			os.Remove(temp)
-		}
-	}()
-	if check != nil {
-		if err = check(); err != nil {
-			return err
-		}
-	}
+	defer func() { f.Close(); os.Remove(f.Name()) }()
 	if _, err = f.Write(data); err != nil {
 		return err
 	}
@@ -113,12 +105,9 @@ func atomicFile(path string, data []byte, check func() error) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	err = os.Rename(temp, path)
-	committed = err == nil
-	return err
+	return durableRename(f.Name(), path)
 }
-
-func write(path, data string) error { return atomicFile(path, []byte(data), nil) }
+func write(path, data string) error { return atomicFile(path, []byte(data)) }
 
 func initRepo(path, branch string, bare, native bool) (*repo, error) {
 	ref, err := branchRef(branch)
@@ -170,6 +159,9 @@ func initRepo(path, branch string, bare, native bool) (*repo, error) {
 }
 
 func openRepo(path string, walk bool) (*repo, error) {
+	return discover(path, walk, false)
+}
+func discover(path string, walk, recovery bool) (*repo, error) {
 	p, err := canonical(path)
 	if err != nil {
 		return nil, err
@@ -187,6 +179,11 @@ func openRepo(path string, walk bool) (*repo, error) {
 				return nil, fmt.Errorf("unsupported repository: %s", dir)
 			}
 			r := &repo{root: p, dir: dir, bare: d == ""}
+			if state, err := r.journalState(); err != nil {
+				return nil, err
+			} else if state == "active" && !recovery {
+				return nil, interrupted
+			}
 			if v := r.config("core", "repositoryformatversion"); v != "" && v != "0" {
 				return nil, fmt.Errorf("unsupported repository version %s", v)
 			}
@@ -266,20 +263,12 @@ func (r *repo) appendConfig(section string, pairs ...string) error {
 		}
 		text += "\t" + pairs[i] + " = " + pairs[i+1] + "\n"
 	}
-	return atomicFile(path, append(data, text...), func() error {
-		return unchanged(path, data)
+	return r.mutate("config", func() error {
+		if err := r.expect("config", data); err != nil {
+			return err
+		}
+		return r.setMeta("config", append(data, text...))
 	})
-}
-
-func unchanged(path string, old []byte) error {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) && old == nil {
-		return nil
-	}
-	if err != nil || string(b) != string(old) {
-		return fmt.Errorf("%s changed concurrently", path)
-	}
-	return nil
 }
 
 func (r *repo) packedRefs() (map[string]string, error) {
@@ -346,25 +335,6 @@ func (r *repo) head() (string, string, error) {
 		return "", "", errors.New("invalid HEAD")
 	}
 	return "HEAD", name, nil
-}
-
-func (r *repo) update(name, old, oid string) error {
-	if err := validRef(name); err != nil {
-		return err
-	}
-	if !validOID(oid) {
-		return errors.New("invalid target object id")
-	}
-	return atomicFile(r.file(name), []byte(oid+"\n"), func() error {
-		now, err := r.ref(name)
-		if err != nil {
-			return err
-		}
-		if old != now {
-			return fmt.Errorf("%s changed or already exists", name)
-		}
-		return nil
-	})
 }
 
 func (r *repo) refs() (map[string]string, error) {

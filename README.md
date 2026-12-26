@@ -5,13 +5,21 @@
   </picture>
 </h1>
 
-Revfloe 是用 Go 自主开发的分布式版本控制系统。你可以在本地提交、切换分支、合并历史，也可以通过本地路径或 Git Smart HTTP 与其他仓库同步。运行程序只需要一个可执行文件。
+<p align="center">
+  用 Go 自主实现的分布式版本控制系统<br>
+  <a href="docs/getting-started.md">快速上手</a> ·
+  <a href="docs/commands.md">命令参考</a> ·
+  <a href="docs/recovery.md">找回提交与恢复事务</a> ·
+  <a href="docs/compatibility.md">Git 兼容性</a>
+</p>
 
-**0.2.0-dev 是开发版。** 已实现常用的 Git SHA-1 仓库读写和双向传输。请先用副本验证你的工作流，尤其是包含子模块、特殊换行规则或大型文件的项目。详见[兼容性](docs/compatibility.md)和[当前限制](docs/limitations.md)。
+Revfloe 可以直接打开普通的 Git SHA-1 仓库。在本地创建分支、提交和合并，联网后再通过 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和传输协议均由 Go 实现。运行时只需一个可执行文件。
+
+**0.3.0-dev** 增加了 Git 可读取的引用日志，以及跨工作区、索引和引用的事务恢复。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
 
 ## 安装
 
-在项目根目录使用 Go 1.23 或更高版本执行以下命令。
+在源码目录中使用 Go 1.23 或更高版本执行以下命令。
 
 ```sh
 go install ./cmd/revfloe
@@ -19,51 +27,74 @@ revfloe --version
 revfloe --help
 ```
 
-也可以运行 `go build -o bin/revfloe.exe ./cmd/revfloe` 在 Windows 生成本地程序。源代码仅依赖 Go 标准库。系统 Git 用于互操作测试。
+`go install` 会将程序放入 `GOBIN` 或 `GOPATH/bin`。如果只想在源码目录试用，可执行 `go run ./cmd/revfloe --help`。构建仅使用 Go 标准库。
 
-## 试用两个副本
+## 选择一个仓库
 
-下面的 PowerShell 示例在一个新的练习目录里创建裸仓库和两个工作副本。`alice` 使用默认的 `.revfloe` 目录，`bob` 通过 `--git` 使用 Git 可以直接打开的 `.git` 目录。
+| 你想做的事 | 命令 |
+| --- | --- |
+| 查看现有 Git 仓库 | `revfloe -C project status` |
+| 与 Git 共用工作区和索引 | `revfloe init --git -b main project` |
+| 创建默认的 `.revfloe` 仓库 | `revfloe init -b main project` |
+| 克隆一个项目 | `revfloe clone --git https://github.com/sinxy-sai/Revfloe.git demo` |
+| 创建本地共享仓库 | `revfloe init --bare -b main central.git` |
+
+## 试一次提交与找回
+
+在空目录中运行下面的 PowerShell 示例。先创建两次提交，再移动分支指针，最后通过引用日志把第二次提交保存到独立分支。
 
 ```powershell
-revfloe init --bare -b main central.git
-revfloe clone central.git alice
-revfloe -C alice config user.name "Alice"
-revfloe -C alice config user.email "alice@example.org"
-Set-Content -Encoding ascii alice/notes.txt "first draft"
-revfloe -C alice add notes.txt
-revfloe -C alice commit -m "Add notes"
-revfloe -C alice push -u origin main
+revfloe init --git -b main notes
+Set-Location notes
+revfloe config user.name "Alex"
+revfloe config user.email "alex@example.org"
 
-revfloe clone --git central.git bob
-revfloe -C bob log --oneline
-git -C bob fsck --strict
+Set-Content -Encoding ascii notes.txt "first draft"
+revfloe add notes.txt
+revfloe commit -m "Start notes"
+
+Add-Content -Encoding ascii notes.txt "second draft"
+revfloe add notes.txt
+revfloe commit -m "Expand notes"
+
+revfloe reset --soft HEAD~1
+revfloe reflog -n 3
+revfloe branch rescue 'HEAD@{1}'
+revfloe show rescue:notes.txt
 ```
 
-在已有的普通 Git 仓库里，直接运行 `revfloe status` 或 `revfloe log --oneline` 即可。Revfloe 会识别现有 `.git`，无需再次初始化。
+`main` 现在指向第一次提交。`rescue` 指向第二次提交，磁盘和暂存区仍保留第二版内容。执行 `revfloe reset --soft rescue` 可以把 `main` 移回第二次提交。安装了 Git 时，还可以用 `git reflog` 和 `git fsck --strict` 交叉检查。
 
-## 可以做什么
+## 遇到中断怎么办
 
-| 工作 | 常用命令 |
-| --- | --- |
-| 记录修改 | `add`、`rm`、`diff`、`status`、`commit` |
-| 查看历史 | `log`、`show`、`branch`、`tag`、`rev-parse` |
-| 整合分支 | `switch`、`checkout`、`merge`、`rebase`、`cherry-pick` |
-| 撤销修改 | `restore`、`reset`、`revert` |
-| 协作 | `clone`、`remote`、`fetch`、`pull`、`push`、`serve` |
-| 检查仓库 | `fsck`、`cat-file`、`ls-tree`、`ls-files`、`show-ref` |
+| 现象 | 第一步 | 后续操作 |
+| --- | --- | --- |
+| 重置或变基已经完成，想找回旧提交 | `revfloe reflog` | 核对提交 ID 后创建保护分支 |
+| 程序报告有未完成的事务 | `revfloe recover --status` | `revfloe recover` 回滚，或 `revfloe recover --continue` 完成操作 |
+| 合并产生内容冲突 | `revfloe status` | 解决后暂存并提交，或 `revfloe merge --abort` |
 
-`revfloe <命令> --help` 显示参数。进一步阅读[命令参考](docs/commands.md)、[分支与协作示例](docs/workflows.md)、[架构](docs/architecture.md)和[文档目录](docs/index.md)。
+恢复会先检查备份和目标文件。如果同一路径在中断后又被编辑，操作会停止。先保留新内容，按照[恢复指南](docs/recovery.md)排查。不要删除事务目录或来源不明的锁文件。
+
+## 协作与兼容范围
+
+- 本地支持分支、标签、差异、三方合并、线性变基、挑选提交和撤销。
+- `clone`、`fetch`、`pull` 和 `push` 可通过本地路径、`file://` 和 Git Smart HTTP 使用。`serve` 为本机实验提供默认只读的回环服务。
+- 当前支持 SHA-1 仓库、索引 v2、松散对象和 Git 打包对象。SSH、SHA-256 仓库、子模块、LFS、链接工作树和完整属性过滤尚未支持。
+
+查看[两份工作副本的协作示例](docs/workflows.md)、[已知限制](docs/limitations.md)和[完整文档目录](docs/index.md)。
 
 ## 开发与验证
 
 ```sh
 go test -count=1 -v ./...
+go test -race ./...
 go vet ./...
 ```
 
-[测试](docs/testing.md)覆盖离线协作、Git 压缩对象、工作区保护、冲突处理，以及分别由 Git 和 Revfloe 担任服务器的本机 HTTP 互通。
+完整互操作测试需要系统 Git。测试会在临时目录里分别使用 Revfloe 和 Git 读写仓库，并通过独立子进程模拟事务中断。竞态检测需要平台支持和可用的 C 工具链。
+
+[源码架构](docs/architecture.md) · [测试方法](docs/testing.md) · [开发指南](docs/development.md)
 
 ## 项目起源
 
-Revfloe 起源于对 [Write yourself a Git（WYAG）](https://wyag.thb.lt/) 教程的逐章实践。感谢 [thblt/write-yourself-a-git](https://github.com/thblt/write-yourself-a-git) 提供的参考实现。仓库保留了原始的 [`wyag.zip`](wyag.zip) 供对照阅读。
+Revfloe 从 [Write yourself a Git](https://wyag.thb.lt/) 的学习实践起步。仓库保留了 [WYAG 源码存档](wyag.zip)，感谢 [thblt/write-yourself-a-git](https://github.com/thblt/write-yourself-a-git) 提供的参考实现。

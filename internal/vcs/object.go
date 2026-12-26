@@ -68,7 +68,7 @@ func (r *repo) put(o object) (string, error) {
 	if err := zw.Close(); err != nil {
 		return "", err
 	}
-	if err := atomicFile(path, dst.Bytes(), nil); err != nil {
+	if err := atomicFile(path, dst.Bytes()); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -119,6 +119,12 @@ func (r *repo) read(id string) (object, error) {
 }
 
 func (r *repo) resolve(name string) (string, error) {
+	if strings.HasSuffix(name, "}") && strings.Contains(name, "@{") {
+		return r.resolveLog(name)
+	}
+	if name == "@" {
+		name = "HEAD"
+	}
 	if name == "ORIG_HEAD" {
 		b, err := os.ReadFile(r.file("ORIG_HEAD"))
 		if err != nil {

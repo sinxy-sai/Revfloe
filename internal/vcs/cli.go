@@ -10,16 +10,18 @@ import (
 	"strings"
 )
 
-const version = "0.2.0-dev"
+const version = "0.3.0-dev"
 
 var usage = map[string]string{
+	"reflog":       "[show | list | exists | write | delete | drop | expire] [options] [ref]",
+	"recover":      "[--status | --abort | --continue]",
 	"serve":        "[--port number] [--allow-push]",
 	"restore":      "[--staged] [--worktree] [--source revision] <path...>",
 	"reset":        "[--soft | --mixed | --hard] [revision]",
 	"cherry-pick":  "<commit>",
 	"revert":       "<commit>",
 	"rebase":       "<upstream>",
-	"config":       "<user.name | user.email | core.autocrlf> [value]",
+	"config":       "<user.name | user.email | core.autocrlf | core.logAllRefUpdates> [value]",
 	"init":         "[--git | --bare] [-b branch] [directory]",
 	"clone":        "[--git] [-b branch] <repository> [directory]",
 	"add":          "[-A] [-f] [path...]",
@@ -27,7 +29,7 @@ var usage = map[string]string{
 	"commit":       "-m <message>",
 	"status":       "[-s | --short | --porcelain]",
 	"diff":         "[--cached | --staged] [--name-only]",
-	"log":          "[--oneline] [-n count] [revision]",
+	"log":          "[-g] [--oneline] [-n count] [revision]",
 	"branch":       "[--show-current | -d name | name [start]]",
 	"switch":       "[-c name [start] | --detach revision | branch]",
 	"checkout":     "[-b name [start] | branch | revision directory]",
@@ -45,7 +47,7 @@ var usage = map[string]string{
 	"show-ref":     "",
 	"check-ignore": "<path...>",
 	"merge-base":   "<revision> <revision>",
-	"fsck":         "",
+	"fsck":         "[--no-reflogs]",
 	"show":         "[revision[:path]]",
 }
 
@@ -54,8 +56,8 @@ func help(out io.Writer) {
 	fmt.Fprintln(out, "Usage: revfloe [-C directory] <command> [options]")
 	fmt.Fprintln(out, "\nStart       init  clone  remote  config")
 	fmt.Fprintln(out, "Work        add  rm  status  diff  commit  check-ignore")
-	fmt.Fprintln(out, "History     log  show  branch  switch  checkout  merge  tag")
-	fmt.Fprintln(out, "Edit        restore  reset  revert  cherry-pick  rebase")
+	fmt.Fprintln(out, "History     log  reflog  show  branch  switch  checkout  merge  tag")
+	fmt.Fprintln(out, "Edit        restore  reset  revert  cherry-pick  rebase  recover")
 	fmt.Fprintln(out, "Sync        fetch  pull  push  serve")
 	fmt.Fprintln(out, "Inspect     ls-files  ls-tree  cat-file  hash-object  rev-parse  show-ref  merge-base  fsck")
 	fmt.Fprintln(out, "\nRun revfloe <command> --help for usage.")
@@ -73,16 +75,21 @@ func (o options) get(k, def string) string {
 
 func parseOptions(cmd string, args []string) (options, []string, error) {
 	flags := map[string]string{
+		"recover": "--status --abort --continue",
+		"reflog":  "--all --single-worktree --date: --format: --pretty: --oneline -n: --max-count: --no-abbrev --dry-run --verbose --rewrite --updateref --stale-fix --expire: --expire-unreachable:",
 		"serve":   "--port: --allow-push",
 		"restore": "--staged -S --worktree -W --source: -s:", "reset": "--soft --mixed --hard",
 		"init": "--git --bare -b: --initial-branch:", "clone": "--git -b: --branch:",
 		"add": "-A --all -f --force", "rm": "-r --cached -f --force", "commit": "-m: --message:",
 		"status": "-s --short --porcelain", "diff": "--cached --staged --name-only",
-		"log": "--oneline -n: --max-count:", "branch": "--show-current -d",
+		"log": "--oneline -n: --max-count: -g --walk-reflogs", "fsck": "--no-reflogs", "branch": "--show-current -d",
 		"switch": "-c --create --detach", "checkout": "-b --detach", "merge": "--ff-only --abort -m:",
 		"tag": "-a -m:", "remote": "-v --verbose", "push": "-u --set-upstream", "pull": "--ff-only",
 		"ls-files": "--stage -s", "hash-object": "-w -t:", "cat-file": "-t -s -p",
 		"ls-tree": "-r", "rev-parse": "--show-toplevel --git-dir --abbrev-ref --revfloe-type:",
+	}
+	if cmd == "reflog" && len(args) > 0 && (args[0] == "expire" || args[0] == "delete") {
+		flags[cmd] = strings.Replace(flags[cmd], " -n: ", " -n ", 1)
 	}
 	allowed := map[string]bool{}
 	for _, name := range strings.Fields(flags[cmd]) {
@@ -203,7 +210,7 @@ func Run(args []string, out io.Writer) error {
 		fmt.Fprintln(out, id)
 		return nil
 	}
-	r, err := openRepo(".", true)
+	r, err := discover(".", true, cmd == "recover")
 	if err != nil {
 		return err
 	}
@@ -213,12 +220,51 @@ func Run(args []string, out io.Writer) error {
 			return errors.New("a worktree is required")
 		}
 	}
+	if cmd == "recover" {
+		if len(a) != 0 || len(opt) > 1 {
+			return invalid
+		}
+		return r.recoverTransaction(opt.has("--status"), opt.has("--continue"), out)
+	}
+	execute := func(out io.Writer) error { return r.execute(cmd, opt, a, out, invalid) }
+	mutating := false
+	switch cmd {
+	case "commit", "add", "rm", "reset", "switch", "restore", "cherry-pick", "rebase", "revert", "merge":
+		mutating = true
+	case "branch", "tag":
+		mutating = len(a) > 0
+	case "checkout":
+		mutating = len(a) != 2 || opt.has("-b")
+	case "reflog":
+		mutating = isLogMutation(arg(0, ""))
+	}
+	if !mutating {
+		return execute(out)
+	}
+	var report strings.Builder
+	if err = r.mutate(cmd, func() error { return execute(&report) }); err != nil {
+		return err
+	}
+	_, err = io.WriteString(out, report.String())
+	return err
+}
+
+func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, invalid error) error {
+	arg := func(i int, def string) string {
+		if i < len(a) {
+			return a[i]
+		}
+		return def
+	}
+
 	ref, _, err := r.head()
 	if err != nil {
 		return err
 	}
 	active := strings.TrimPrefix(ref, "refs/heads/")
 	switch cmd {
+	case "reflog":
+		return r.reflog(opt, a, out)
 	case "serve":
 		if len(a) != 0 {
 			return invalid
@@ -228,8 +274,9 @@ func Run(args []string, out io.Writer) error {
 		if len(a) < 1 || len(a) > 2 {
 			return invalid
 		}
+		a[0] = strings.ToLower(a[0])
 		switch a[0] {
-		case "user.name", "user.email", "core.autocrlf":
+		case "user.name", "user.email", "core.autocrlf", "core.logallrefupdates":
 		default:
 			return invalid
 		}
@@ -241,6 +288,9 @@ func Run(args []string, out io.Writer) error {
 			}
 			fmt.Fprintln(out, v)
 			return nil
+		}
+		if a[0] == "core.logallrefupdates" && a[1] != "true" && a[1] != "false" && a[1] != "always" {
+			return invalid
 		}
 		if a[0] == "core.autocrlf" && a[1] != "true" && a[1] != "false" && a[1] != "input" {
 			return invalid
@@ -405,7 +455,7 @@ func Run(args []string, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			return r.merge(id, tracking, "", opt.has("--ff-only"), out)
+			return r.mutate("pull", func() error { return r.merge(id, tracking, "", opt.has("--ff-only"), out) })
 		}
 	case "ls-files":
 		idx, err := r.readIndex()
@@ -452,7 +502,7 @@ func Run(args []string, out io.Writer) error {
 				return err
 			}
 		}
-		return r.update(name, "", id)
+		return r.update(name, "", id, "tag: "+a[0])
 	case "rev-parse":
 		if opt.has("--git-dir") {
 			fmt.Fprintln(out, r.dir)
@@ -481,11 +531,19 @@ func Run(args []string, out io.Writer) error {
 		}
 		fmt.Fprintln(out, id)
 	case "cat-file", "ls-tree", "log", "show":
+		if cmd == "log" && (opt.has("-g") || opt.has("--walk-reflogs")) {
+			delete(opt, "-g")
+			delete(opt, "--walk-reflogs")
+			return r.reflog(opt, append([]string{"show"}, a...), out)
+		}
 		if len(a) > 1 && cmd != "cat-file" || cmd == "cat-file" && (len(a) < 1 || len(a) > 2) {
 			return invalid
 		}
 		return r.inspect(cmd, a, opt, out)
 	case "fsck":
+		if len(a) != 0 {
+			return invalid
+		}
 		refs, err := r.refs()
 		if err != nil {
 			return err
@@ -510,6 +568,25 @@ func Run(args []string, out io.Writer) error {
 				for _, e := range list {
 					if e.mode != 0160000 {
 						ids = append(ids, e.id)
+					}
+				}
+			}
+		}
+		if !opt.has("--no-reflogs") {
+			names, err := r.logNames()
+			if err != nil {
+				return err
+			}
+			for _, ref := range names {
+				entries, err := r.readLog(ref)
+				if err != nil {
+					return fmt.Errorf("reflog %s: %w", ref, err)
+				}
+				for _, item := range entries {
+					for _, oid := range []string{item.old, item.new} {
+						if oid != zeroID {
+							ids = append(ids, oid)
+						}
 					}
 				}
 			}

@@ -273,7 +273,7 @@ func (r *repo) receive(body []byte) ([]byte, error) {
 	if _, err = r.reachable([]string{tip}, nil); err != nil {
 		return nil, err
 	}
-	if err = r.update(ref, old, tip); err != nil {
+	if err = r.update(ref, old, tip, "push: "+ref); err != nil {
 		return report("ng " + ref + " ref changed")
 	}
 	return report("ok " + ref)

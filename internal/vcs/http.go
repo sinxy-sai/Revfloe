@@ -41,7 +41,7 @@ func request(location, service string, body []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Revfloe/0.2")
+	req.Header.Set("User-Agent", "Revfloe/"+version)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-"+service+"-request")
 		req.Header.Set("Accept", "application/x-"+service+"-result")

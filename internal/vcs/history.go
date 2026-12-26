@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -121,57 +120,34 @@ func (r *repo) commitIndex(message string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err = r.update(ref, tip, id); err != nil {
+	action := "commit"
+	if merging {
+		action = "commit (merge)"
+	} else if tip == "" {
+		action = "commit (initial)"
+	}
+	if err = r.update(ref, tip, id, action+": "+strings.Split(message, "\n")[0]); err != nil {
 		return err
 	}
 	if merging {
-		r.clearMerge()
+		if err = r.clearMerge(); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(w, "[%s %s] %s\n", strings.TrimPrefix(ref, "refs/heads/"), id[:7], strings.Split(message, "\n")[0])
 	return nil
 }
 
-func (r *repo) clearMerge() {
+func (r *repo) clearMerge() error {
 	for _, name := range []string{"MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE"} {
-		os.Remove(r.file(name))
-	}
-}
-
-func (r *repo) writeWorkFile(name string, e entry, data []byte) error {
-	target := r.work(name)
-	if e.id == "" {
-		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := r.setMeta(name, nil); err != nil {
 			return err
 		}
-		for d := filepath.Dir(target); d != r.root; d = filepath.Dir(d) {
-			if os.Remove(d) != nil {
-				break
-			}
-		}
-		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(target), ".revfloe-checkout-*")
-	if err != nil {
-		return err
-	}
-	defer func() { file.Close(); os.Remove(file.Name()) }()
-	if _, err = file.Write(data); err != nil {
-		return err
-	}
-	if err = file.Chmod(os.FileMode(e.mode & 0777)); err != nil {
-		return err
-	}
-	if err = file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), target)
+	return nil
 }
 
-// transition validates the entire checkout before changing files. On failure
-// restore only the files touched by this operation, including their old modes.
+// Validate and stage the entire checkout before publishing any changes.
 func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abort bool, finish func() error) (result error) {
 	idx, err := r.readIndex()
 	if err != nil {
@@ -211,6 +187,11 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 			return err
 		}
 		if !abort {
+			if e != to[name] {
+				if _, err = r.watch(name, true); err != nil {
+					return err
+				}
+			}
 			disk, err := r.disk(name, e, false)
 			if err != nil {
 				return err
@@ -226,7 +207,7 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 	return r.applyFiles(from, to, changed, func() error {
 		idx.entries = map[string][]record{}
 		for name, e := range to {
-			idx.entries[name] = []record{r.record(name, e)}
+			idx.entries[name] = []record{{entry: e}}
 		}
 		for name, list := range conflicts {
 			idx.entries[name] = list
@@ -249,69 +230,57 @@ func (r *repo) applyFiles(from, to snapshot, changed map[string]bool, finish fun
 			return fmt.Errorf("unsupported checkout mode %o: %s", e.mode, name)
 		}
 	}
-	var err error
-	old, contents := map[string][]byte{}, map[string][]byte{}
-	existing := snapshot{}
-	for name := range changed {
-		p := r.work(name)
-		if exists(p) {
-			if _, tracked := from[name]; !tracked {
-				return fmt.Errorf("untracked file would be overwritten: %s", name)
-			}
-			st, err := os.Lstat(p)
-			if err != nil {
-				return err
-			}
-			if !st.Mode().IsRegular() {
-				return fmt.Errorf("cannot replace %s", name)
-			}
-			old[name], err = os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			existing[name] = entry{uint32(st.Mode().Perm()) | 0100000, "backup"}
-		}
-		if e, ok := to[name]; ok {
-			obj, err := r.read(e.id)
-			if err != nil {
-				return err
-			}
-			if obj.kind != "blob" {
-				return errors.New("expected blob")
-			}
-			contents[name] = obj.data
-		}
-	}
-	applied := []string{}
-	defer func() {
-		if result == nil {
-			return
-		}
-		for i := len(applied) - 1; i >= 0; i-- {
-			name := applied[i]
-			result = errors.Join(result, r.writeWorkFile(name, existing[name], old[name]))
-		}
-	}()
-	if exists(r.file("index.lock")) {
-		return errors.New("index is locked")
-	}
 	for _, name := range keys(changed) {
-		if err = r.writeWorkFile(name, to[name], contents[name]); err != nil {
+		c, err := r.watch(name, true)
+		if err != nil {
 			return err
 		}
-		applied = append(applied, name)
+		if _, tracked := from[name]; !tracked && c.Before.Hash != "" {
+			return fmt.Errorf("untracked file would be overwritten: %s", name)
+		}
+		e, ok := to[name]
+		if !ok {
+			c.After = fileImage{}
+			continue
+		}
+		obj, err := r.read(e.id)
+		if err != nil {
+			return err
+		}
+		if obj.kind != "blob" {
+			return errors.New("expected blob")
+		}
+		if obj.data == nil {
+			obj.data = []byte{}
+		}
+		c.After = imageOf(obj.data, os.FileMode(e.mode))
 	}
 	return finish()
 }
 
 func (r *repo) switchBranch(name, start string, create, detach bool) error {
-	_, tip, err := r.head()
+	oldRef, tip, err := r.head()
 	if err != nil {
 		return err
 	}
 	before, err := r.files(tip)
 	if err != nil {
 		return err
+	}
+	if !create && (name == "-" || strings.HasPrefix(name, "@{-")) {
+		if name == "-" {
+			name = "@{-1}"
+		}
+		src, oid, err := r.previousCheckout(name)
+		if err != nil {
+			return err
+		}
+		if src != "" && !detach {
+			name = src
+		} else {
+			name = oid
+			detach = true
+		}
 	}
 	ref, err := branchRef(name)
 	if err != nil && !detach {
@@ -350,14 +319,18 @@ func (r *repo) switchBranch(name, start string, create, detach bool) error {
 	}
 	return r.transition(before, after, nil, false, func() error {
 		if create && target != "" {
-			if err := r.update(ref, "", target); err != nil {
+			if err := r.moveRef(ref, "", target, "branch: Created from "+branchSource(start), false); err != nil {
 				return err
 			}
 		}
-		if detach {
-			return write(r.file("HEAD"), target+"\n")
+		oldName := strings.TrimPrefix(oldRef, "refs/heads/")
+		if oldRef == "HEAD" {
+			oldName = tip
 		}
-		return write(r.file("HEAD"), "ref: "+ref+"\n")
+		if detach {
+			ref = "HEAD"
+		}
+		return r.setHead(ref, tip, target, "checkout: moving from "+oldName+" to "+name)
 	})
 }
 
@@ -392,7 +365,13 @@ func (r *repo) branch(name, start string, remove bool) error {
 		if packed[ref] != "" {
 			return errors.New("deleting packed refs is not supported")
 		}
-		return os.Remove(r.file(ref))
+		if err := r.expectRef(ref, id); err != nil {
+			return err
+		}
+		if err := r.setMeta("logs/"+ref, nil); err != nil {
+			return err
+		}
+		return r.setMeta(ref, nil)
 	}
 	if start != "" {
 		tip, err = r.resolve(start)
@@ -407,7 +386,7 @@ func (r *repo) branch(name, start string, remove bool) error {
 	if err != nil {
 		return err
 	}
-	return r.update(ref, "", id)
+	return r.update(ref, "", id, "branch: Created from "+branchSource(start))
 }
 
 func (r *repo) mergeFile(base, a, b entry, label string) (entry, bool, error) {
@@ -518,7 +497,7 @@ func (r *repo) merge(other, label, message string, ffOnly bool, w io.Writer) err
 		return nil
 	}
 	if base == tip {
-		err = r.transition(original, target, nil, false, func() error { return r.update(ref, tip, other) })
+		err = r.transition(original, target, nil, false, func() error { return r.mergeTip(ref, tip, other, "merge "+label+": Fast-forward") })
 		if err == nil {
 			fmt.Fprintln(w, "Fast-forward")
 		}
@@ -552,24 +531,27 @@ func (r *repo) merge(other, label, message string, ffOnly bool, w io.Writer) err
 					fmt.Fprintln(&state, name)
 				}
 			}
-			if err := write(r.file("REVFLOE_MERGE"), state.String()); err != nil {
+			if err := r.setMeta("REVFLOE_MERGE", []byte(state.String())); err != nil {
 				return err
 			}
-			if err := write(r.file("MERGE_MSG"), message+"\n"); err != nil {
+			if err := r.setMeta("MERGE_MSG", []byte(message+"\n")); err != nil {
 				return err
 			}
-			return write(r.file("MERGE_HEAD"), other+"\n")
+			if err := r.setMeta("ORIG_HEAD", []byte(tip+"\n")); err != nil {
+				return err
+			}
+			return r.setMeta("MERGE_HEAD", []byte(other+"\n"))
 		})
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("merge conflicts in %s; resolve with add and commit, or merge --abort", strings.Join(keys(conflicts), ", "))
+		return mergeConflict{fmt.Errorf("merge conflicts in %s; resolve with add and commit, or merge --abort", strings.Join(keys(conflicts), ", "))}
 	}
 	id, err := r.newCommit(files, []string{tip, other}, message)
 	if err != nil {
 		return err
 	}
-	return r.transition(original, files, nil, false, func() error { return r.update(ref, tip, id) })
+	return r.transition(original, files, nil, false, func() error { return r.mergeTip(ref, tip, id, "merge "+label+": "+message) })
 }
 
 func (r *repo) abortMerge() error {
@@ -613,7 +595,21 @@ func (r *repo) abortMerge() error {
 		if err := r.saveIndex(idx); err != nil {
 			return err
 		}
-		r.clearMerge()
-		return nil
+		return r.clearMerge()
 	})
+}
+
+func branchSource(start string) string {
+	if start == "" {
+		return "HEAD"
+	}
+	return start
+}
+func (r *repo) mergeTip(ref, old, next, msg string) error {
+	if old != "" {
+		if err := r.setMeta("ORIG_HEAD", []byte(old+"\n")); err != nil {
+			return err
+		}
+	}
+	return r.update(ref, old, next, msg)
 }

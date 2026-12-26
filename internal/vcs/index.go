@@ -38,15 +38,23 @@ func (idx *index) state() (snapshot, error) {
 }
 
 func (r *repo) readIndex() (*index, error) {
-	idx := &index{entries: map[string][]record{}}
+	if r.tx != nil {
+		if _, err := r.watch("index", false); err != nil {
+			return nil, err
+		}
+	}
 	data, err := os.ReadFile(r.file("index"))
 	if errors.Is(err, os.ErrNotExist) {
-		return idx, nil
+		return &index{entries: map[string][]record{}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	idx.raw = data
+	return r.decodeIndex(data)
+}
+
+func (r *repo) decodeIndex(data []byte) (*index, error) {
+	idx := &index{raw: data, entries: map[string][]record{}}
 	if len(data) < 12 || string(data[:4]) != "DIRC" || be.Uint32(data[4:]) != 2 {
 		return nil, errors.New("expected Git index v2")
 	}
@@ -150,12 +158,10 @@ func (r *repo) saveIndex(idx *index) error {
 	if err != nil {
 		return err
 	}
-	file := r.file("index")
-	if err = atomicFile(file, raw, func() error { return unchanged(file, idx.raw) }); err != nil {
+	if err = r.expect("index", idx.raw); err != nil {
 		return err
 	}
-	idx.raw = raw
-	return nil
+	return r.setMeta("index", raw)
 }
 
 func (r *repo) record(name string, e entry) record {

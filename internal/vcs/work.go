@@ -332,7 +332,7 @@ func (r *repo) remove(args []string, cached, recursive, force bool) error {
 	}
 	if !cached {
 		for name := range selected {
-			if err := os.Remove(r.work(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := r.setWork(name, nil, 0); err != nil {
 				return err
 			}
 		}

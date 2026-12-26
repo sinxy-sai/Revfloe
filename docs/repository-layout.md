@@ -29,9 +29,12 @@ project/
 | --- | --- |
 | `HEAD` | 当前分支名或分离提交 |
 | `FETCH_HEAD` | 获取时写入的引用更新 |
-| `ORIG_HEAD` | 重置或变基前的提交 |
+| `ORIG_HEAD` | 移动分支的重置、合并或变基前的提交 |
 | `MERGE_HEAD`、`MERGE_MSG` | 冲突合并中的另一端提交和默认消息 |
 | `REVFLOE_MERGE` | 取消合并时核对原始 HEAD 和受影响的路径 |
-| `index.lock`、`refs/heads/main.lock` | 写入过程中的独占临时文件 |
+| `index.lock`、`refs/heads/main.lock` | 与 Git 兼容的写入锁 |
+| `logs/HEAD`、`logs/refs/...` | 本地引用日志 |
+| `revfloe.guard` | 系统级写入锁的载体，文件存在不代表正在写入 |
+| `revfloe-txn/` | 事务清单、校验数据和恢复副本，正常完成后清理 |
 
 工作区发现会从当前目录向上查找。不要在已有仓库中重复初始化另一套元数据。遇到持锁错误时先检查是否仍有进程写入，不要直接删除活动锁。

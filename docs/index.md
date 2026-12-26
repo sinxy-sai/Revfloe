@@ -5,11 +5,12 @@
 
 # Revfloe 文档
 
-本文档针对 Go 版本 0.2.0-dev。先运行 `revfloe --version` 确认正在使用的程序。
+本文档针对 Go 版本 0.3.0-dev。先运行 `revfloe --version` 确认正在使用的程序。
 
 ## 使用 Revfloe
 
 - [安装与第一个仓库](getting-started.md)
+- [找回提交与恢复事务](recovery.md)
 - [命令与参数](commands.md)
 - [分支、撤销与多人协作](workflows.md)
 - [与 Git 的互操作性](compatibility.md)

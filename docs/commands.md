@@ -8,7 +8,7 @@
 | --- | --- |
 | `init [-b 分支] [目录]` | 创建工作仓库。`--git` 使用 .git，`--bare` 创建裸仓库 |
 | `clone [--git] [-b 分支] 源 [目录]` | 获取历史并检出指定分支，设置 origin |
-| `config 键 [值]` | 读取或设置本仓库的 user.name、user.email、core.autocrlf |
+| `config 键 [值]` | 读取或设置本仓库的 user.name、user.email、core.autocrlf、core.logAllRefUpdates |
 | `remote [-v]` | 列出远端及地址 |
 | `remote add 名称 地址`、`remote get-url 名称` | 添加远端或显示其地址 |
 | `fetch [远端]` | 下载对象并更新远端跟踪引用 |
@@ -33,7 +33,7 @@
 | 命令 | 作用 |
 | --- | --- |
 | `branch [名称 [起点]]`、`branch -d 名称` | 列出、创建或删除已合并的松散分支。--show-current 查看当前分支 |
-| `switch 分支`、`switch -c 新分支 [起点]`、`switch --detach 修订` | 切换、创建或分离 HEAD |
+| `switch 分支`、`switch -c 新分支 [起点]`、`switch --detach 修订` | 切换、创建或分离 HEAD。`switch -` 返回上次检出位置 |
 | `checkout 分支`、`checkout -b 新分支 [起点]` | 切换或创建分支 |
 | `checkout 修订 空目录` | 导出普通文件快照 |
 | `merge [--ff-only] [-m 消息] 修订`、`merge --abort` | 合并或取消由 Revfloe 发起的冲突合并 |
@@ -45,6 +45,20 @@
 | `log [--oneline] [-n 数量] [修订]` | 遍历提交图 |
 | `show [修订[:路径]]` | 输出原始对象内容 |
 
+## 引用日志与事务
+
+| 命令 | 作用 |
+| --- | --- |
+| `reflog [show] [-n 数量] [引用]`、`log -g` | 从新到旧查看引用变动，默认查看 HEAD |
+| `reflog list`、`reflog exists 引用` | 列出日志或检查是否存在 |
+| `reflog write 完整引用 旧ID 新ID 消息` | 追加单条记录，不移动引用 |
+| `reflog delete 选择器...`、`reflog drop 引用...` | 删除指定记录或整份日志 |
+| `reflog expire --all --dry-run --verbose` | 预览过期清理 |
+| `recover --status` | 检查未完成事务 |
+| `recover`、`recover --abort`、`recover --continue` | 默认回滚，--continue 按原计划继续 |
+
+查阅[日志维护选项与中断恢复](recovery.md)了解各命令的影响范围。
+
 ## 底层检查
 
 | 命令 | 作用 |
@@ -54,6 +68,6 @@
 | `ls-files [-s]`、`ls-tree [-r] 修订` | 查看索引条目或目录树 |
 | `rev-parse 修订` | 解析 ID，也可通过 --git-dir、--show-toplevel 查询目录 |
 | `show-ref` | 列出引用和目标 ID |
-| `fsck` | 从 HEAD、引用和索引检查可达对象 |
+| `fsck [--no-reflogs]` | 检查 HEAD、引用、索引和引用日志的可达对象。可选择跳过引用日志 |
 
 会改写文件或历史的命令先阅读[工作流](workflows.md)。

@@ -18,12 +18,15 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 | 环节 | 验证 |
 | --- | --- |
 | 对象与引用 | 对比 Git 的提交 ID、树、附注标签及 `git fsck --strict` |
+| [引用日志](https://git-scm.com/docs/git-reflog) | 交替使用 Git 与 Revfloe 写入，核对 `HEAD@{1}`、分支选择器及格式化输出 |
 | [索引格式](https://git-scm.com/docs/gitformat-index) | DIRC v2、SHA-1 尾校验、按路径排序、冲突阶段与 `git ls-files -s` |
 | [打包对象](https://git-scm.com/docs/gitformat-pack) | Git 执行 gc 后读取 v2 包索引、压缩树、提交、blob 及差分对象 |
 | [Smart HTTP](https://git-scm.com/docs/gitprotocol-http) | Revfloe 客户端访问 Git 的上传和接收服务，Git 客户端访问 Revfloe 本机服务 |
 | [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0 引用公告、want/have、pack、单分支推送和状态回报 |
 
-`revfloe fsck` 检查引用、HEAD 和索引指向的可达对象。它不枚举所有悬空对象，完整性检查范围与 `git fsck --strict` 不同。
+`revfloe fsck` 检查引用、HEAD、索引和引用日志指向的可达对象。`--no-reflogs` 可跳过日志。它不枚举所有悬空对象，完整性检查范围与 `git fsck --strict` 不同。
+
+`revfloe-txn` 是 Revfloe 的本地恢复数据。原生 Git 不会解释这份清单。若 Revfloe 报告中断，请先按[恢复指南](recovery.md)处理，再用 Git 修改工作区。
 
 ## 远端地址与认证
 

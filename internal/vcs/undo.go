@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"strings"
 )
 
@@ -111,15 +110,12 @@ func (r *repo) reset(revision string, soft, hard bool) error {
 		return err
 	}
 	finish := func() error {
-		if tip == target {
-			return nil
-		}
-		if tip != "" {
-			if err := write(r.file("ORIG_HEAD"), tip+"\n"); err != nil {
+		if tip != "" && tip != target {
+			if err := r.setMeta("ORIG_HEAD", []byte(tip+"\n")); err != nil {
 				return err
 			}
 		}
-		return r.update(ref, tip, target)
+		return r.update(ref, tip, target, "reset: moving to "+revision)
 	}
 	if soft {
 		return finish()
@@ -146,24 +142,11 @@ func (r *repo) reset(revision string, soft, hard bool) error {
 	return r.replaceIndex(idx, finish)
 }
 
-// Restore the previous index if the final ref update fails. Never overwrite a
-// concurrent index update during rollback.
 func (r *repo) replaceIndex(idx *index, finish func() error) error {
-	old := idx.raw
 	if err := r.saveIndex(idx); err != nil {
 		return err
 	}
-	if err := finish(); err != nil {
-		path := r.file("index")
-		if old == nil {
-			if check := unchanged(path, idx.raw); check != nil {
-				return errors.Join(err, check)
-			}
-			return errors.Join(err, os.Remove(path))
-		}
-		return errors.Join(err, atomicFile(path, old, func() error { return unchanged(path, idx.raw) }))
-	}
-	return nil
+	return finish()
 }
 
 // Replay a single patch over a snapshot. A conflict leaves the current
@@ -253,13 +236,24 @@ func (r *repo) replay(cmd, rev string, w io.Writer) error {
 			commits = append(commits, p)
 			p = c.parents[0]
 		}
+		if err = r.appendLog("HEAD", tip, id, "rebase (start): checkout "+rev, false); err != nil {
+			return err
+		}
 		next = id
 		current, err = r.files(id)
 		if err != nil {
 			return err
 		}
 		for i := len(commits) - 1; i >= 0; i-- {
+			prior := next
 			current, next, err = r.applyCommit(current, next, commits[i], false)
+			if err == nil && prior != next {
+				c, e := r.getCommit(next)
+				if e != nil {
+					return e
+				}
+				err = r.appendLog("HEAD", prior, next, "rebase (pick): "+strings.Split(c.message, "\n")[0], false)
+			}
 			if err != nil {
 				return err
 			}
@@ -275,11 +269,22 @@ func (r *repo) replay(cmd, rev string, w io.Writer) error {
 	}
 	err = r.transition(before, current, nil, false, func() error {
 		if cmd == "rebase" {
-			if err := write(r.file("ORIG_HEAD"), tip+"\n"); err != nil {
+			if err := r.setMeta("ORIG_HEAD", []byte(tip+"\n")); err != nil {
 				return err
 			}
+			if ref != "HEAD" {
+				if err := r.moveRef(ref, tip, next, "rebase (finish): "+ref+" onto "+id, false); err != nil {
+					return err
+				}
+				return r.appendLog("HEAD", next, next, "rebase (finish): returning to "+ref, false)
+			}
+			return r.setMeta("HEAD", []byte(next+"\n"))
 		}
-		return r.update(ref, tip, next)
+		c, err := r.getCommit(next)
+		if err != nil {
+			return err
+		}
+		return r.update(ref, tip, next, cmd+": "+strings.Split(c.message, "\n")[0])
 	})
 	if err == nil {
 		fmt.Fprintf(w, "%s %s -> %s\n", cmd, tip[:7], next[:7])

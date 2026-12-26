@@ -193,6 +193,7 @@ func (r *repo) fetch(remote string, w io.Writer) (string, error) {
 		return "", err
 	}
 	updates := map[string]string{}
+	expected := map[string]string{}
 	var wants []string
 	for ref, oid := range refs {
 		var local string
@@ -217,6 +218,7 @@ func (r *repo) fetch(remote string, w io.Writer) (string, error) {
 		if current != "" && strings.HasPrefix(ref, "refs/tags/") {
 			continue
 		}
+		expected[local] = current
 		updates[local] = oid
 		wants = append(wants, oid)
 	}
@@ -235,22 +237,22 @@ func (r *repo) fetch(remote string, w io.Writer) (string, error) {
 		if _, err = r.reachable(wants, nil); err != nil {
 			return "", err
 		}
-		var fetched strings.Builder
-		for _, ref := range keys(updates) {
-			oid := updates[ref]
-			old, err := r.ref(ref)
-			if err != nil {
-				return "", err
+		var fetched, report strings.Builder
+		err = r.mutate("fetch", func() error {
+			for _, ref := range keys(updates) {
+				oid := updates[ref]
+				if err := r.update(ref, expected[ref], oid, "fetch "+remote+": "+ref); err != nil {
+					return err
+				}
+				fmt.Fprintf(&fetched, "%s\t\t%s\n", oid, ref)
+				fmt.Fprintf(&report, "%s -> %s\n", oid[:7], strings.TrimPrefix(ref, "refs/remotes/"))
 			}
-			if err = r.update(ref, old, oid); err != nil {
-				return "", err
-			}
-			fmt.Fprintf(&fetched, "%s\t\t%s\n", oid, ref)
-			fmt.Fprintf(w, "%s -> %s\n", oid[:7], strings.TrimPrefix(ref, "refs/remotes/"))
-		}
-		if err = write(r.file("FETCH_HEAD"), fetched.String()); err != nil {
+			return r.setMeta("FETCH_HEAD", []byte(fetched.String()))
+		})
+		if err != nil {
 			return "", err
 		}
+		fmt.Fprint(w, report.String())
 	}
 	return strings.TrimPrefix(head, "refs/heads/"), nil
 }
@@ -319,27 +321,33 @@ func (r *repo) push(remote, branch string, setUpstream bool, w io.Writer) error 
 			if _, err = dst.reachable([]string{tip}, nil); err != nil {
 				return err
 			}
-			if err = dst.update(ref, old, tip); err != nil {
+			if err = dst.update(ref, old, tip, "push: "+branch); err != nil {
 				return err
 			}
 		} else if err = r.httpPush(loc, ref, old, tip, ids); err != nil {
 			return err
 		}
 	}
-	tracking := "refs/remotes/" + remote + "/" + branch
-	current, err := r.ref(tracking)
+	err = r.mutate("push", func() error {
+		tracking := "refs/remotes/" + remote + "/" + branch
+		current, err := r.ref(tracking)
+		if err != nil {
+			return err
+		}
+		if current != tip {
+			if err = r.update(tracking, current, tip, "update by push"); err != nil {
+				return err
+			}
+		}
+		if setUpstream {
+			if err = r.upstream(branch, remote); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	if current != tip {
-		if err = r.update(tracking, current, tip); err != nil {
-			return err
-		}
-	}
-	if setUpstream {
-		if err = r.upstream(branch, remote); err != nil {
-			return err
-		}
+		return fmt.Errorf("remote accepted push, local tracking failed: %w", err)
 	}
 	fmt.Fprintf(w, "%s -> %s/%s\n", tip[:7], remote, branch)
 	return nil
@@ -410,20 +418,22 @@ func cloneRepo(src, dest, branch string, native bool, w io.Writer) error {
 		if len(refs) != 0 {
 			return fmt.Errorf("remote branch %s not found; specify -b", branch)
 		}
-		return write(r.file("HEAD"), "ref: "+ref+"\n")
+		return r.mutate("clone", func() error { return r.setHead(ref, "", "", "clone") })
 	}
 	files, err := r.files(target)
 	if err != nil {
 		return err
 	}
-	err = r.transition(snapshot{}, files, nil, false, func() error {
-		if err := r.update(ref, "", target); err != nil {
-			return err
-		}
-		return write(r.file("HEAD"), "ref: "+ref+"\n")
+	return r.mutate("clone", func() error {
+		return r.transition(snapshot{}, files, nil, false, func() error {
+			msg := "clone: from origin"
+			if err := r.moveRef(ref, "", target, msg, false); err != nil {
+				return err
+			}
+			if err := r.setHead(ref, "", target, msg); err != nil {
+				return err
+			}
+			return r.upstream(branch, "origin")
+		})
 	})
-	if err != nil {
-		return err
-	}
-	return r.upstream(branch, "origin")
 }
