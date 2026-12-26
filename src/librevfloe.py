@@ -16,6 +16,7 @@ import hashlib
 from math import ceil
 # filesystem abstraction routines.
 import os
+from pathlib import Path
 # regular expressions
 import re
 # need sys to access the actual command-line arguments
@@ -1133,16 +1134,18 @@ def cmd_status_index_worktree(repo, index):
 
     ignore = gitignore_read(repo)
 
-    all_files = list()
+    tracked = {Path(entry.name) for entry in index.entries}
+    metadata_dirs = {Path(REPO_DIR), Path(LEGACY_REPO_DIR)}
+    untracked = []
 
     # Keep both metadata directories out of the working tree listing.
     for root, dirs, files in os.walk(repo.worktree):
         if root == repo.worktree:
-            dirs[:] = [d for d in dirs if d not in (REPO_DIR, LEGACY_REPO_DIR)]
+            dirs[:] = [d for d in dirs if Path(d) not in metadata_dirs]
         for f in files:
-            full_path = os.path.join(root, f)
-            rel_path = os.path.relpath(full_path, repo.worktree).replace(os.sep, "/")
-            all_files.append(rel_path)
+            rel_path = Path(root, f).relative_to(repo.worktree)
+            if rel_path not in tracked:
+                untracked.append(rel_path.as_posix())
 
     # We now traverse the index, and compare real files with the cached
     # versions.
@@ -1171,13 +1174,10 @@ def cmd_status_index_worktree(repo, index):
                     if not same:
                         print("  modified:", entry.name)
 
-        if entry.name in all_files:
-            all_files.remove(entry.name)
-
     print()
     print("Untracked files:")
 
-    for f in all_files:
+    for f in untracked:
         # @TODO If a full directory is untracked, we should display
         # its name without its contents.
         if not check_ignore(ignore, f):
@@ -1249,20 +1249,16 @@ def cmd_rm(args):
     repo = repo_find()
     rm(repo, args.path)
 
+def worktree_path(repo, path):
+    """Check whole path components using the platform's path comparison rules."""
+    absolute = Path(os.path.abspath(path))
+    if not absolute.is_relative_to(repo.worktree):
+        raise Exception(f"Path outside of worktree: {path}")
+    return absolute
+
 def rm(repo, paths, delete=True, skip_missing=False):
-    # Find and read the index
+    abspaths = {worktree_path(repo, path) for path in paths}
     index = index_read(repo)
-
-    worktree = repo.worktree + os.sep
-
-    # Make paths absolute
-    abspaths = set()
-    for path in paths:
-        abspath = os.path.abspath(path)
-        if abspath.startswith(worktree):
-            abspaths.add(abspath)
-        else:
-            raise Exception(f"Cannot remove paths outside of worktree: {paths}")
 
     # The list of entries to *keep*, which we will write back to the
     # index.
@@ -1274,8 +1270,7 @@ def rm(repo, paths, delete=True, skip_missing=False):
     # Now iterate over the list of entries, and remove those whose
     # paths we find in abspaths.  Preserve the others in kept_entries.
     for e in index.entries:
-        # normpath so a "/"-style entry name matches an abspath on Windows.
-        full_path = os.path.normpath(os.path.join(repo.worktree, e.name))
+        full_path = Path(repo.worktree, e.name)
 
         if full_path in abspaths:
             remove.append(full_path)
@@ -1304,31 +1299,24 @@ def cmd_add(args):
     add(repo, args.path)
 
 def add(repo, paths, delete=True, skip_missing=False):
-
-    # First remove all paths from the index, if they exist.
-    rm (repo, paths, delete=False, skip_missing=True)
-
-    worktree = repo.worktree + os.sep
-
-    # Convert the paths to pairs: (absolute, relative_to_worktree).
-    # Also delete them from the index if they're present.
     clean_paths = set()
     for path in paths:
-        abspath = os.path.abspath(path)
-        if not (abspath.startswith(worktree) and os.path.isfile(abspath)):
-            raise Exception(f"Not a file, or outside the worktree: {paths}")
-        # Git index names always use "/", even on Windows.
-        relpath = os.path.relpath(abspath, repo.worktree).replace(os.sep, "/")
-        clean_paths.add((abspath,  relpath))
+        abspath = worktree_path(repo, path)
+        if not abspath.is_file():
+            raise Exception(f"Not a file: {path}")
+        if os.name == "nt":
+            # Keep the spelling on disk without substituting a symlink's target.
+            disk_path = abspath.resolve()
+            if disk_path == abspath:
+                abspath = disk_path
+        clean_paths.add(abspath)
 
-    # Find and read the index.  It was modified by rm.  (This isn't
-    # optimal, good enough for wyag!)
-    #
-    # @FIXME, though: we could just move the index through
-    # commands instead of reading and writing it over again.
+    # Validate every input before replacing existing entries.
+    rm(repo, clean_paths, delete=False, skip_missing=True)
     index = index_read(repo)
 
-    for (abspath, relpath) in clean_paths:
+    for abspath in clean_paths:
+        relpath = abspath.relative_to(repo.worktree).as_posix()
         with open(abspath, "rb") as fd:
             sha = object_hash(fd, b"blob", repo)
 

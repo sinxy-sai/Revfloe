@@ -38,8 +38,8 @@ sequenceDiagram
 
 `add` 的实现分为几步：
 
-1. 从索引中移除同名旧条目。
-2. 将输入路径转换为工作区内的绝对路径和仓库相对路径。
+1. 检查所有输入路径，确认文件位于工作区内。
+2. 从索引中移除同名旧条目。
 3. 读取文件并写入 Blob 对象。
 4. 读取文件元数据。
 5. 创建新的索引条目。
@@ -50,7 +50,9 @@ revfloe add hello.txt
 revfloe add src/main.py
 ```
 
-当前 `add` 接受文件路径；目录递归添加不属于当前实现范围。
+当前 `add` 接受文件路径，暂不支持递归添加目录。
+
+在 Windows 上，`add` 和 `rm` 会按系统的路径规则匹配仓库目录和索引条目。若磁盘上的文件名是 `Docs/ReadMe.txt`，执行 `revfloe add docs/readme.txt` 后，索引仍会记录 `Docs/ReadMe.txt`。再次用不同大小写添加同一文件只会更新这一条记录。
 
 ## `ls-files`
 

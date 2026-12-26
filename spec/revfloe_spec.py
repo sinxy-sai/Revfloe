@@ -443,12 +443,67 @@ def it_add_stores_nested_paths_with_forward_slash(tmp_path):
     assert object_exists(root, NESTED_SHA)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows 路径大小写")
+def it_adds_from_a_differently_cased_worktree_and_keeps_disk_spelling(tmp_path):
+    root = tmp_path / "Revfloe"
+    ok(tmp_path, "init", root)
+    file = write_file(root, "Docs/ReadMe.txt", HELLO)
+    alias = tmp_path / "revfloe"
+    if not (alias / "docs/readme.txt").is_file():
+        pytest.skip("文件系统区分大小写")
+
+    ok(alias, "add", "docs/readme.txt")
+    assert ok(root, "ls-files") == "Docs/ReadMe.txt\n"
+    file.write_bytes(HELLO_V2)
+    ok(alias, "add", "DOCS/README.TXT", file)
+    entries, _ = index_entries(root)
+    assert [(e["name"], e["sha"]) for e in entries] == [("Docs/ReadMe.txt", HELLO_V2_SHA)]
+    ok(alias, "commit", "-m", "mixed case")
+    assert parse_status(ok(alias, "status"))["untracked"] == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows 路径大小写")
+def it_removes_an_indexed_file_using_a_differently_cased_absolute_path(tmp_path):
+    root = init_repo(tmp_path)
+    file = write_file(root, "Docs/ReadMe.txt", HELLO)
+    ok(root, "add", "Docs/ReadMe.txt")
+    alias = tmp_path / "REPO/docs/README.TXT"
+    if not alias.is_file():
+        pytest.skip("文件系统区分大小写")
+
+    ok(root, "rm", alias)
+    assert not file.exists()
+    assert ok(root, "ls-files") == ""
+
+
+def it_keeps_case_distinct_files_separate_on_case_sensitive_filesystems(tmp_path):
+    root = init_repo(tmp_path)
+    write_file(root, "ReadMe.txt", HELLO)
+    if (root / "readme.txt").exists():
+        pytest.skip("文件系统不区分大小写")
+    write_file(root, "readme.txt", HELLO_V2)
+    ok(root, "add", "ReadMe.txt", "readme.txt")
+    ok(root, "rm", "readme.txt")
+    assert (root / "ReadMe.txt").read_bytes() == HELLO
+    assert ok(root, "ls-files") == "ReadMe.txt\n"
+
+
 def it_add_fails_on_missing_file(tmp_path):
     # 边界: add 一个不存在的文件
     # 期望: 非零退出
     root = init_repo(tmp_path)
     rc, out, err = revfloe(root, "add", "ghost.txt")
     assert rc != 0
+
+
+def it_keeps_existing_entries_when_one_add_path_is_invalid(tmp_path):
+    root = init_repo(tmp_path)
+    write_file(root, "hello.txt", HELLO)
+    ok(root, "add", "hello.txt")
+    before = (root / ".revfloe/index").read_bytes()
+    rc, _, _ = revfloe(root, "add", "hello.txt", "missing.txt")
+    assert rc != 0
+    assert (root / ".revfloe/index").read_bytes() == before
 
 
 def it_add_fails_on_directory(tmp_path):
@@ -511,6 +566,19 @@ def it_rm_fails_outside_the_worktree(tmp_path):
     outside.write_bytes(HELLO)
     rc, out, err = revfloe(root, "rm", str(outside))
     assert rc != 0 and "outside of worktree" in err
+
+
+@pytest.mark.parametrize("command", ["add", "rm"])
+def it_rejects_a_sibling_sharing_the_worktree_prefix(tmp_path, command):
+    root = init_repo(tmp_path)
+    inside = write_file(root, "hello.txt", HELLO)
+    outside = write_file(tmp_path, "repo-backup/hello.txt", HELLO_V2)
+    ok(root, "add", "hello.txt")
+    rc, _, err = revfloe(root, command, "../repo-backup/hello.txt")
+    assert rc != 0 and "outside of worktree" in err
+    assert inside.read_bytes() == HELLO
+    assert outside.read_bytes() == HELLO_V2
+    assert ok(root, "ls-files") == "hello.txt\n"
 
 
 def it_ls_files_verbose_prints_the_stable_fields(tmp_path):
@@ -902,6 +970,19 @@ def it_status_of_a_clean_git_repo_lists_only_untracked(tmp_path):
     assert secs["staged"] == []
     assert secs["unstaged"] == []
     assert sorted(secs["untracked"]) == sorted(EXPECTED_UNTRACKED)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows 路径大小写")
+def it_status_matches_case_variants_of_tracked_files_and_metadata(tmp_path):
+    root = git_written_repo(tmp_path, {"Docs/ReadMe.txt": HELLO})
+    if not (root / "docs/README.TXT").exists():
+        pytest.skip("文件系统区分大小写")
+    (root / "Docs/ReadMe.txt").rename(root / "Docs/README.TXT")
+    (root / ".revfloe").rename(root / ".REVFLOE")
+    write_file(root, "NewFile.txt", NOTES)
+    status = parse_status(ok(root, "status"))
+    assert status["unstaged"] == []
+    assert status["untracked"] == ["NewFile.txt"]
 
 
 def it_status_detects_modified_and_deleted(tmp_path):
