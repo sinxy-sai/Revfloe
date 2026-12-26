@@ -121,10 +121,64 @@ func (r *repo) listFiles(opt options, args []string, out io.Writer) error {
 			return err
 		}
 	}
+	others := opt.has("--others") || opt.has("-o")
+	modified := opt.has("--modified") || opt.has("-m")
+	deleted := opt.has("--deleted") || opt.has("-d")
+	cached := opt.has("--cached") || opt.has("-c") || !others && !modified && !deleted
+	if others {
+		rules := ignoreRules{}
+		var names []string
+		tracked := map[string]bool{}
+		for p := range idx.entries {
+			tracked[r.pathKey(p)] = true
+		}
+		if err = r.walk("", func(p string) error {
+			if matches(p) && !tracked[r.pathKey(p)] && (!opt.has("--exclude-standard") || !r.ignored(p, rules)) {
+				names = append(names, p)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, p := range names {
+			fmt.Fprint(out, r.machinePath(p, opt.has("-z")), terminator)
+		}
+	}
+	if opt.has("--error-unmatch") {
+		for _, p := range paths {
+			found := false
+			for name := range idx.entries {
+				k := r.pathKey(name)
+				if p == k || strings.HasPrefix(k, p+"/") {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return ErrNoMatch
+			}
+		}
+	}
+	if !cached && !modified && !deleted {
+		return nil
+	}
 	unmerged := opt.has("-u") || opt.has("--unmerged")
 	for _, name := range keys(idx.entries) {
 		if !matches(name) {
 			continue
+		}
+		if !cached {
+			rec := idx.normal(name)
+			if rec.skip || rec.assume {
+				continue
+			}
+			disk, e := r.disk(name, rec.entry)
+			if e != nil {
+				return e
+			}
+			if !(deleted && disk.id == "" || modified && disk != rec.entry) {
+				continue
+			}
 		}
 		for _, rec := range idx.entries[name] {
 			if unmerged && rec.stage == 0 {
@@ -182,7 +236,13 @@ func (r *repo) listFiles(opt options, args []string, out io.Writer) error {
 }
 
 func hashObject(name string, opt options, out io.Writer) error {
-	raw, err := os.ReadFile(name)
+	var raw []byte
+	var err error
+	if opt.has("--stdin") {
+		raw, err = readData(os.Stdin)
+	} else {
+		raw, err = os.ReadFile(name)
+	}
 	if err != nil {
 		return err
 	}
@@ -199,7 +259,7 @@ func hashObject(name string, opt options, out io.Writer) error {
 	if err != nil && (opt.has("-w") || opt.has("--path") || !errors.Is(err, errNoRepo)) {
 		return err
 	}
-	if r != nil && !r.bare && kind == "blob" && !opt.has("--no-filters") {
+	if r != nil && !r.bare && kind == "blob" && !opt.has("--no-filters") && (!opt.has("--stdin") || opt.has("--path")) {
 		rel, err := r.relative(opt.get("--path", name))
 		if err != nil && opt.has("--path") {
 			return err

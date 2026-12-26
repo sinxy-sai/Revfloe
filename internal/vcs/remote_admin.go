@@ -385,10 +385,31 @@ func (r *repo) remoteCommand(a []string, opt options, w io.Writer, invalid error
 			return r.remoteShow(name, opt.has("-n"), w)
 		}
 	case "set-url":
+		if len(a) == 3 && opt.has("--add") && allow("--push --add") {
+			field := "url"
+			if opt.has("--push") {
+				field = "pushurl"
+			}
+			loc, e := remotePath(a[2])
+			if e != nil {
+				return e
+			}
+			return r.changeSetting(remoteSection(name), field, []string{loc}, true)
+		}
 		if len(a) == 3 && allow("--push") {
 			return r.setRemoteURL(name, a[2], opt.has("--push"))
 		}
 	case "get-url":
+		if len(a) == 2 && opt.has("--all") && allow("--push --all") {
+			urls, e := r.remoteURLs(name, opt.has("--push"))
+			if e != nil {
+				return e
+			}
+			for _, v := range urls {
+				fmt.Fprintln(w, v)
+			}
+			return nil
+		}
 		if len(a) == 2 && allow("--push") {
 			loc, err := r.remoteLocation(name, opt.has("--push"))
 			if err == nil {

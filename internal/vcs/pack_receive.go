@@ -202,7 +202,10 @@ func (r *repo) consumePack(reader io.Reader, requireEOF bool) (string, error) {
 	src := bufio.NewReaderSize(io.TeeReader(io.LimitReader(reader, maxPackBytes+1), dst), 64<<10)
 	pos := func() int64 { return dst.n - int64(src.Buffered()) }
 	var header [12]byte
-	if _, err = io.ReadFull(src, header[:]); err != nil || !validPackHeader(header[:]) {
+	if _, err = io.ReadFull(src, header[:]); err != nil {
+		return "", fmt.Errorf("%w: header: %w", errPack, err)
+	}
+	if !validPackHeader(header[:]) {
 		return "", errPack
 	}
 	n := be.Uint32(header[8:])
@@ -236,7 +239,7 @@ func (r *repo) consumePack(reader io.Reader, requireEOF bool) (string, error) {
 	end := pos()
 	trailer := make([]byte, r.hashSize())
 	if _, err = io.ReadFull(src, trailer[:]); err != nil {
-		return "", errPack
+		return "", fmt.Errorf("%w: trailer: %w", errPack, err)
 	}
 	if requireEOF {
 		if _, err = src.ReadByte(); err != io.EOF {

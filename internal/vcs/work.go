@@ -484,8 +484,24 @@ func difference(a, b entry) byte {
 	}
 }
 
+func matchListedPath(name string, o options) bool {
+	if !o.has("paths") {
+		return true
+	}
+	for _, pattern := range strings.Split(o["paths"], "\x00") {
+		prefix := strings.TrimSuffix(pattern, "/")
+		if prefix == "" || name == prefix || strings.HasPrefix(name, prefix+"/") {
+			return true
+		}
+		if ok, _ := path.Match(pattern, name); ok {
+			return true
+		}
+	}
+	return false
+}
 func (r *repo) status(out io.Writer, opt options) error {
-	short := opt.has("-s") || opt.has("--short") || opt.has("--porcelain")
+	machine := opt.has("--porcelain") || opt.has("-z") || opt.has("--branch") || opt.has("-b") || opt.has("--ignored")
+	short := opt.has("-s") || opt.has("--short") || machine
 	branch, tip, err := r.head()
 	if err != nil {
 		return err
@@ -500,12 +516,25 @@ func (r *repo) status(out io.Writer, opt options) error {
 	}
 	r.attr = r.attributesFor(idx.attrSource(), fromWork)
 	monitor := r.statusMonitor()
+	original, diskState := snapshot{}, snapshot{}
+	sub := map[string]string{}
 	changes := map[string]string{}
 	additions := snapshot{}
 	tracked := map[string]bool{}
 	for name, list := range idx.entries {
 		tracked[r.pathKey(name)] = true
 		if len(list) > 1 || list[0].stage != 0 {
+			if machine {
+				if st, e := os.Lstat(r.work(name)); e == nil {
+					mode := uint32(0100644)
+					if st.Mode()&os.ModeSymlink != 0 {
+						mode = 0120000
+					} else if st.Mode()&0111 != 0 && r.boolean("core", "filemode", true) {
+						mode = 0100755
+					}
+					diskState[name] = entry{mode: mode}
+				}
+			}
 			changes[name] = conflictCode(list)
 			delete(before, name)
 			continue
@@ -519,7 +548,13 @@ func (r *repo) status(out io.Writer, opt options) error {
 			}
 		}
 		x, y := difference(before[name], e), difference(e, disk)
-		if y == ' ' && e.mode == 0160000 && !list[0].skip && (exists(r.work(name+"/.git")) || exists(r.work(name+"/"+metadata))) {
+		if e.mode == 0160000 {
+			sub[name] = "S..."
+			if y == 'M' {
+				sub[name] = "SC.."
+			}
+		}
+		if e.mode == 0160000 && !list[0].skip && (exists(r.work(name+"/.git")) || exists(r.work(name+"/"+metadata))) {
 			child, err := r.moduleRepo(name)
 			if err != nil {
 				return err
@@ -533,6 +568,15 @@ func (r *repo) status(out io.Writer, opt options) error {
 				return err
 			}
 			if changes.Len() > 0 {
+				flags := []byte(sub[name])
+				for _, row := range strings.Split(strings.TrimSpace(changes.String()), "\n") {
+					if strings.HasPrefix(row, "??") {
+						flags[3] = 'U'
+					} else {
+						flags[2] = 'M'
+					}
+				}
+				sub[name] = string(flags)
 				y = 'M'
 			}
 		}
@@ -547,11 +591,18 @@ func (r *repo) status(out io.Writer, opt options) error {
 			additions[name] = e
 		}
 		if x != ' ' || y != ' ' {
+			if machine {
+				original[name] = before[name]
+				diskState[name] = disk
+			}
 			changes[name] = string([]byte{x, y})
 		}
 		delete(before, name)
 	}
 	for name := range before {
+		if machine {
+			original[name] = before[name]
+		}
 		changes[name] = "D "
 	}
 	threshold, err := r.renameThreshold("status", opt)
@@ -574,18 +625,55 @@ func (r *repo) status(out io.Writer, opt options) error {
 		}
 		return p
 	}
-	rules := ignoreRules{}
-	err = r.walk("", func(name string) error {
-		if !tracked[r.pathKey(name)] && !r.ignored(name, rules) {
-			changes[name] = "??"
+	if opt["--untracked-files"] != "no" || opt.has("--ignored") {
+		rules := ignoreRules{}
+		dirs := map[string]bool{}
+		if machine && opt["--untracked-files"] != "all" && !opt.has("paths") {
+			for p := range idx.entries {
+				for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+					dirs[r.pathKey(dir)] = true
+				}
+			}
 		}
-		return nil
-	})
-	if err != nil {
-		return err
+		err = r.walk("", func(name string) error {
+			if tracked[r.pathKey(name)] {
+				return nil
+			}
+			code := "??"
+			if r.ignored(name, rules) {
+				if !opt.has("--ignored") {
+					return nil
+				}
+				code = "!!"
+			} else if opt["--untracked-files"] == "no" {
+				return nil
+			}
+			if machine && opt["--untracked-files"] != "all" && !opt.has("paths") {
+				for dir := path.Dir(name); dir != "." && !dirs[r.pathKey(dir)]; dir = path.Dir(dir) {
+					name = dir + "/"
+				}
+			}
+			if changes[name] != "??" {
+				changes[name] = code
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 	}
 	if monitor != nil && (monitor.next.Token != monitor.previous.Token || len(monitor.next.Files) != monitor.hits || len(monitor.previous.Files) != monitor.hits) {
 		_ = writeCache(r.servicePath(monitorName, "clean"), monitor.next)
+	}
+	if opt.has("paths") {
+		for p := range changes {
+			if !matchListedPath(r.pathKey(p), opt) {
+				delete(changes, p)
+			}
+		}
+	}
+	if machine {
+		return r.porcelain(out, opt, branch, tip, original, diskState, idx, changes, moves, sub)
 	}
 	names := keys(changes)
 	if short {
@@ -899,23 +987,37 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 		if a == b && !renaming && !unmerged[p] {
 			continue
 		}
-		if opt.has("--name-only") {
+		if opt.has("--name-only") || opt.has("--name-status") || opt.has("--raw") {
 			different = true
-			fmt.Fprintln(w, p)
-			continue
-		}
-		if opt.has("--name-status") {
-			different = true
-			switch {
-			case copies[p]:
-				fmt.Fprintf(w, "C%03d\t%s\t%s\n", move.score, src, p)
-			case unmerged[p]:
-				fmt.Fprintf(w, "U\t%s\n", p)
-			case renaming:
-				fmt.Fprintf(w, "R%03d\t%s\t%s\n", move.score, src, p)
-			default:
-				fmt.Fprintf(w, "%c\t%s\n", difference(a, b), p)
+			z := opt.has("-z")
+			sep, end := "\t", "\n"
+			if z {
+				sep = "\x00"
+				end = sep
 			}
+			if !opt.has("--name-only") {
+				code := string(difference(a, b))
+				if unmerged[p] {
+					code = "U"
+				} else if renaming {
+					code = fmt.Sprintf("R%03d", move.score)
+					if copies[p] {
+						code = "C" + code[1:]
+					}
+				}
+				if opt.has("--raw") {
+					hash := b.id
+					if idx != nil && b != after[p] {
+						hash = ""
+					}
+					fmt.Fprintf(w, ":%06o %06o %s %s ", a.mode, b.mode, r.logOID(a.id), r.logOID(hash))
+				}
+				fmt.Fprint(w, code, sep)
+				if renaming {
+					fmt.Fprint(w, r.machinePath(src, z), sep)
+				}
+			}
+			fmt.Fprint(w, r.machinePath(p, z), end)
 			continue
 		}
 		if unmerged[p] {

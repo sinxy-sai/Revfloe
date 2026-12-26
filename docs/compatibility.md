@@ -28,8 +28,12 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 | [属性和转换](attributes.md) | 核对 `git check-attr`、`git ls-files --eol`、`git hash-object` 以及检出后的文件字节 |
 | [打包对象](https://git-scm.com/docs/gitformat-pack) | 双方轮流打包和检验，覆盖 v2 包索引、偏移和 ID 差分、薄包补齐和 cruft 时间戳 |
 | [Smart HTTP](https://git-scm.com/docs/gitprotocol-http) | Revfloe 客户端访问 Git 的上传和接收服务，Git 客户端访问 Revfloe 本机服务 |
+| [签名与钩子](integration.md) | SSH 与 OpenPGP 双向提交和标签验证，拒绝未授权的 SSH 签名，提交、切换、合并和推送钩子 |
+| [配置与工具输出](integration.md) | 分层配置、条件包含、备用索引、状态 v2、NUL 记录、批量对象与引用格式 |
+| [底层命令](commands.md) | Git 与 Revfloe 双向交换历史流，校验树、提交、标签和引用 ID |
+| [推送](remotes.md) | 镜像、多个推送地址、推送选项、Git 客户端和服务端的 SSH 推送证书 |
 | [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0、v1 引用公告、want/have、side-band-64k、分支与标签的原子推送、删除和逐条状态回报 |
-| [协议 v2](https://git-scm.com/docs/gitprotocol-v2) | ls-refs、unborn、symrefs、peel、fetch、增量请求与 Pack 多路复用 |
+| [协议 v2](https://git-scm.com/docs/gitprotocol-v2) | ls-refs、unborn、symrefs、peel、fetch、wait-for-done、want-ref、object-info、Bundle URI 和 Packfile URI |
 | [引用映射与远端管理](remotes.md) | 用 Git 读取跟踪配置、符号引用和打包引用，核对改名、筛选、标签与清理 |
 | [部分克隆](projects.md) | Git 和 Revfloe 分别作为服务端，经 v0、v1、v2 过滤文件对象并按需获取，另测与浅仓库及稀疏检出组合 |
 | [子模块与链接工作树](projects.md) | 交叉读取提交记录、gitfile 和共享分支，保护工作树独立的 HEAD 及索引 |

@@ -236,7 +236,9 @@ func (r *repo) remoteLocation(remote string, push bool) (string, error) {
 		return "", fmt.Errorf("unknown remote: %s", remote)
 	}
 	if push {
-		if target := r.config(remoteSection(remote), "pushurl"); target != "" {
+		if target := r.pushURL; target != "" {
+			loc = target
+		} else if target := r.config(remoteSection(remote), "pushurl"); target != "" {
 			loc = target
 		}
 	}
@@ -371,13 +373,47 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 	if opt.has("--object-format") && algorithm != opt["--object-format"] {
 		return errors.New("object formats differ")
 	}
-	r, err := initFormat(dest, "master", false, native, algorithm, opt.get("--ref-format", "files"))
+	bare := opt.has("--mirror") || opt.has("--bare")
+	if bare && (native || opt.has("--sparse") || opt.has("--recurse-submodules") || opt.has("--recursive") || opt.has("--single-branch") || opt.has("-b") || opt.has("--branch")) {
+		return errors.New("incompatible bare clone options")
+	}
+	r, err := initFormat(dest, "master", bare, native, algorithm, opt.get("--ref-format", "files"))
 	if err != nil {
 		return err
 	}
 	r.bootstrap = session
+	if opt.has("--bundle-uri") {
+		if err = r.seedBundle(opt["--bundle-uri"]); err != nil {
+			return err
+		}
+	} else if session != nil && session.http != nil && session.supports("bundle-uri") && r.boolean("transfer", "bundleuri", false) {
+		if err = session.discoverBundles(r); err != nil {
+			return err
+		}
+	}
 	if err = r.addRemote(name, loc); err != nil {
 		return err
+	}
+	if bare {
+		mapping := "+refs/heads/*:refs/heads/*"
+		if opt.has("--mirror") {
+			mapping = "+refs/*:refs/*"
+			if err = r.appendConfig(remoteSection(name), "mirror", "true"); err != nil {
+				return err
+			}
+		}
+		if err = r.changeSetting(remoteSection(name), "fetch", []string{mapping}, false); err != nil {
+			return err
+		}
+		opt["--no-write-fetch-head"] = ""
+		head, err := r.fetch(name, nil, opt, w)
+		if err != nil {
+			return err
+		}
+		if head != "" && head != "HEAD" {
+			return r.symCommand([]string{"HEAD", headsPrefix + head}, nil, w)
+		}
+		return nil
 	}
 	if opt.has("--no-tags") {
 		if err = r.appendConfig(remoteSection(name), "tagopt", "--no-tags"); err != nil {
@@ -398,6 +434,9 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 	finishClone := func(err error) error {
 		if err != nil || opt.has("--no-checkout") {
 			return err
+		}
+		if _, now, e := r.head(); e == nil && now != "" {
+			r.postHook("post-checkout", nil, nil, r.zero(), now, "1")
 		}
 		if opt.has("--recurse-submodules") || opt.has("--recursive") {
 			return r.updateModules(nil, options{"--init": "", "--recursive": ""}, w, 0)

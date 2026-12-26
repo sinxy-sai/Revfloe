@@ -78,6 +78,7 @@ type change struct {
 type transaction struct {
 	Version   int
 	Operation string
+	IndexPath string
 	Changes   []*change
 	paths     map[string]*change
 	packed    map[string]string // cached original values, protected by the packed-refs watch
@@ -86,6 +87,9 @@ type transaction struct {
 func (r *repo) txPath(name string, work bool) (string, error) {
 	if !utf8.ValidString(name) || safeName(name) != nil {
 		return "", fmt.Errorf("unsafe transaction path %q", name)
+	}
+	if !work && name == "index" && r.indexFile != "" {
+		return r.indexFile, nil
 	}
 	if work {
 		if r.bare {
@@ -222,9 +226,9 @@ func (r *repo) mutate(op string, plan func() error) error {
 	if err = r.finishPrevious(); err != nil {
 		return err
 	}
-	t := &transaction{Version: 1, Operation: op, paths: map[string]*change{}}
+	t := &transaction{Version: 1, Operation: op, IndexPath: r.indexFile, paths: map[string]*change{}}
 	r.tx = t
-	defer func() { r.tx = nil; r.stack = nil }()
+	defer func() { r.tx = nil; r.stack = nil; r.cfg = nil; r.cfgErr = nil }()
 	if _, err = r.watch("HEAD", false); err != nil {
 		return err
 	}

@@ -5,6 +5,11 @@
 | 文件 | 负责的行为 |
 | --- | --- |
 | [main.go](../cmd/revfloe/main.go)、[cli.go](../internal/vcs/cli.go) | 参数、帮助、命令分发、输出与退出状态 |
+| [configuration.go](../internal/vcs/configuration.go)、[environment.go](../internal/vcs/environment.go) | 配置来源、条件包含、别名、环境和单次命令覆盖 |
+| [signing.go](../internal/vcs/signing.go)、[hooks.go](../internal/vcs/hooks.go) | 签名载荷、外部工具和钩子调用 |
+| [plumbing.go](../internal/vcs/plumbing.go)、[ref_commands.go](../internal/vcs/ref_commands.go)、[diff_commands.go](../internal/vcs/diff_commands.go) | 对象、引用、比较和合并命令 |
+| [machine.go](../internal/vcs/machine.go)、[fast_stream.go](../internal/vcs/fast_stream.go)、[send_email.go](../internal/vcs/send_email.go) | 工具输出、历史导入导出、邮件预演与投递 |
+| [protocol_extensions.go](../internal/vcs/protocol_extensions.go)、[push_certificate.go](../internal/vcs/push_certificate.go) | v2 协商、URI 验证与接收证书 |
 | [repo.go](../internal/vcs/repo.go) | 仓库发现、配置、引用、路径和锁文件 |
 | [object.go](../internal/vcs/object.go) | 对象序列化、树、提交、对象 ID 与修订解析 |
 | [index.go](../internal/vcs/index.go) | 解析与写入 Git 索引，检查阶段和校验和 |

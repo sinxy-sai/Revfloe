@@ -25,10 +25,15 @@ func (r *repo) serveV2(data []byte, dst io.Writer) error {
 
 func (r *repo) commandV2(src io.Reader, dst io.Writer) error {
 	command := ""
+	noArgs := false
 	for {
 		kind, p, err := frame(src)
 		if err != nil {
 			return err
+		}
+		if kind == flushPacket && command == "bundle-uri" {
+			noArgs = true
+			break
 		}
 		if kind == delimiterPacket {
 			break
@@ -53,7 +58,10 @@ func (r *repo) commandV2(src io.Reader, dst io.Writer) error {
 		}
 	}
 	var args []string
-	err := readLines(src, func(arg string) error { args = append(args, arg); return nil })
+	var err error
+	if !noArgs {
+		err = readLines(src, func(arg string) error { args = append(args, arg); return nil })
+	}
 	if err != nil {
 		return errProtocol
 	}
@@ -61,6 +69,13 @@ func (r *repo) commandV2(src io.Reader, dst io.Writer) error {
 		return errProtocol
 	}
 	switch command {
+	case "object-info":
+		return r.objectInfo(args, dst)
+	case "bundle-uri":
+		if len(args) != 0 || !r.boolean("uploadpack", "advertisebundleuris", false) && r.setting("bundle", "version") != "1" {
+			return errProtocol
+		}
+		return r.bundleURIs(dst)
 	case "ls-refs":
 		return r.listV2(args, dst)
 	case "fetch":
@@ -107,7 +122,7 @@ func (r *repo) listV2(args []string, dst io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if unborn && refs["HEAD"] == "" && head != "HEAD" {
+	if unborn && refs["HEAD"] == "" && head != "HEAD" && !r.hiddenRef(head, "uploadpack") && !r.hiddenRef("HEAD", "uploadpack") {
 		refs["HEAD"] = "unborn"
 	}
 	for _, name := range keys(refs) {
@@ -151,7 +166,9 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 	have := map[string]bool{}
 	opt := standardPack()
 	opt.ofs = false
-	var done, tags bool
+	var done, tags, wait bool
+	wanted := map[string]string{}
+	schemes := ""
 	var depth depthNegotiation
 	for _, a := range args {
 		if found, err := depth.option(a); found {
@@ -161,6 +178,8 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 			continue
 		}
 		switch a {
+		case "wait-for-done":
+			wait = true
 		case "done":
 			done = true
 		case "thin-pack", "no-progress": // full pack is always allowed
@@ -170,6 +189,21 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 			tags = true
 		default:
 			cmd, id, ok := strings.Cut(a, " ")
+			if ok && cmd == "want-ref" {
+				if refs[id] == "" || wanted[id] != "" {
+					return errProtocol
+				}
+				wanted[id] = refs[id]
+				wants = append(wants, refs[id])
+				continue
+			}
+			if ok && cmd == "packfile-uris" {
+				if schemes != "" || id == "" {
+					return errProtocol
+				}
+				schemes = id
+				continue
+			}
 			if !ok || !r.validID(id) {
 				return errProtocol
 			}
@@ -201,6 +235,10 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 		for _, id := range keys(have) {
 			reply.WriteString(packet("ACK " + id + "\n"))
 		}
+		if wait {
+			_, err = io.WriteString(dst, reply.String()+"0000")
+			return err
+		}
 		if _, err = io.WriteString(dst, reply.String()+packet("ready\n")+"0001"); err != nil {
 			return err
 		}
@@ -217,6 +255,20 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 		if err != nil {
 			return err
 		}
+	}
+	if len(wanted) > 0 {
+		var reply strings.Builder
+		reply.WriteString(packet("wanted-refs\n"))
+		for _, ref := range keys(wanted) {
+			reply.WriteString(packet(wanted[ref] + " " + ref + "\n"))
+		}
+		reply.WriteString("0001")
+		if _, err = io.WriteString(dst, reply.String()); err != nil {
+			return err
+		}
+	}
+	if ids, err = r.sendPackURIs(ids, schemes, dst); err != nil {
+		return err
 	}
 	if _, err = io.WriteString(dst, packet("packfile\n")); err != nil {
 		return err

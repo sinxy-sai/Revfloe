@@ -144,13 +144,31 @@ func (r *repo) serviceHandler(writable bool, auth *serviceAuth) http.Handler {
 
 const zeroID = "0000000000000000000000000000000000000000"
 
+func (r *repo) hiddenRef(ref, service string) bool {
+	hidden := false
+	for _, row := range r.configItems() {
+		if row.key != "transfer.hiderefs" && row.key != service+".hiderefs" {
+			continue
+		}
+		prefix, allow := strings.CutPrefix(row.value, "!")
+		prefix = strings.TrimSuffix(strings.TrimPrefix(prefix, "^"), "/")
+		if ref == prefix || strings.HasPrefix(ref, prefix+"/") {
+			hidden = !allow
+		}
+	}
+	return hidden
+}
 func (r *repo) publicRefs(includeHEAD bool) (map[string]string, string, error) {
 	refs, err := r.refs()
 	if err != nil {
 		return nil, "", err
 	}
+	service := "receive"
+	if includeHEAD {
+		service = "uploadpack"
+	}
 	for name := range refs {
-		if !strings.HasPrefix(name, "refs/heads/") && !strings.HasPrefix(name, "refs/tags/") {
+		if !pushDestination(name) || r.hiddenRef(name, service) {
 			delete(refs, name)
 		}
 	}
@@ -158,7 +176,7 @@ func (r *repo) publicRefs(includeHEAD bool) (map[string]string, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if includeHEAD && tip != "" {
+	if includeHEAD && tip != "" && !r.hiddenRef(head, service) && !r.hiddenRef("HEAD", service) {
 		refs["HEAD"] = tip
 	}
 	return refs, head, nil
@@ -166,7 +184,7 @@ func (r *repo) publicRefs(includeHEAD bool) (map[string]string, string, error) {
 
 func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
 	if wireVersion == 2 {
-		return []byte(packet("version 2\n") + packet("agent=Revfloe/"+version+"\n") + packet("ls-refs=unborn\n") + packet("fetch=shallow filter\n") + packet("object-format="+r.hashName()+"\n") + "0000"), nil
+		return r.advertiseV2(), nil
 	}
 	upload := service == "git-upload-pack"
 	refs, head, err := r.publicRefs(upload)
@@ -174,6 +192,14 @@ func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
 		return nil, err
 	}
 	caps := "report-status ofs-delta atomic delete-refs"
+	if !upload {
+		if r.boolean("receive", "advertisepushoptions", true) {
+			caps += " push-options"
+		}
+		if nonce := r.certNonce(time.Now().Unix()); nonce != "" {
+			caps += " push-cert=" + nonce
+		}
+	}
 	if upload {
 		caps = "multi_ack_detailed ofs-delta side-band-64k no-progress include-tag shallow deepen-relative deepen-since deepen-not filter allow-reachable-sha1-in-want"
 		if head != "HEAD" {
@@ -219,46 +245,15 @@ func (r *repo) uploadTo(body []byte, dst io.Writer) error {
 // successful command is reported only after the batch has been published.
 func (r *repo) receiveFrom(body io.Reader) ([]byte, error) { return r.receiveRequest(body, true) }
 func (r *repo) receiveRequest(body io.Reader, requireEOF bool) ([]byte, error) {
-	var updates []refUpdate
-	seen := map[string]bool{}
+	updates, opts, cert, err := r.parsePush(body)
+	if err != nil {
+		return nil, err
+	}
 	pack := false
-	err := readLines(body, func(line string) error {
-		if id, ok := strings.CutPrefix(line, "shallow "); ok && len(updates) == 0 {
-			if !r.validID(id) || id == r.zero() {
-				return errProtocol
-			}
-			return nil
+	for _, u := range updates {
+		if u.tip != "" {
+			pack = true
 		}
-		command, capsText, caps := strings.Cut(line, "\x00")
-		for _, cap := range strings.Fields(capsText) {
-			if alg, ok := strings.CutPrefix(cap, "object-format="); ok && alg != r.hashName() {
-				return errProtocol
-			}
-		}
-		if caps && len(updates) > 0 {
-			return errProtocol
-		}
-		fields := strings.Split(command, " ")
-		if len(fields) != 3 || !r.validID(fields[0]) || !r.validID(fields[1]) || !pushDestination(fields[2]) || seen[fields[2]] {
-			return errProtocol
-		}
-		u := refUpdate{old: fields[0], tip: fields[1], ref: fields[2]}
-		if u.old == r.zero() {
-			u.old = ""
-		}
-		if u.tip == r.zero() {
-			u.tip = ""
-		}
-		if u.tip == "" && u.old == "" {
-			return errProtocol
-		}
-		seen[u.ref] = true
-		pack = pack || u.tip != ""
-		updates = append(updates, u)
-		return nil
-	})
-	if err != nil || len(updates) == 0 {
-		return nil, errProtocol
 	}
 	if !pack && requireEOF {
 		if err = responseTail(body, false); err != nil {
@@ -273,8 +268,14 @@ func (r *repo) receiveRequest(body io.Reader, requireEOF bool) ([]byte, error) {
 			}
 		}
 		unpacked = true
+		if e := r.acceptCertificate(cert, updates, opts); e != nil {
+			return e
+		}
 		return r.receiveUpdates(updates, true)
 	})
+	if err == nil {
+		r.postReceive(updates)
+	}
 	if !unpacked {
 		return nil, err
 	}

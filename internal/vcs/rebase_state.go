@@ -326,6 +326,10 @@ func (r *repo) amend(message string, w io.Writer) error {
 	if message == "" {
 		message = c.message
 	}
+	message, err = r.hookMessage(message)
+	if err != nil {
+		return err
+	}
 	id, err := r.commitAs(files, c.parents, message, c.author)
 	if err != nil {
 		return err

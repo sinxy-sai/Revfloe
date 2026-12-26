@@ -88,6 +88,25 @@ revfloe push origin tag v1
 
 Revfloe 网络接收端默认拒绝非快进和删除。管理自己的裸仓库时，管理员可分别设置 `receive.denyNonFastForwards` 与 `receive.denyDeletes`。即使允许删除，Revfloe 仍会保护默认分支。权限和网络连接见[网络指南](network.md)。
 
+## 镜像、多地址和推送证书
+
+```sh
+revfloe clone --mirror ../source.git mirror.git
+revfloe -C mirror.git remote add backup ../backup.git
+revfloe -C mirror.git push --mirror --dry-run backup
+revfloe remote set-url --add --push origin ../primary.git
+revfloe remote set-url --add --push origin ../secondary.git
+revfloe remote get-url --push --all origin
+```
+
+`clone --mirror` 创建裸仓库并将公开的 `refs/*` 映射到同名引用。只需要裸分支副本时用 `clone --bare`。**镜像推送可以强制更新引用并删除目标独有的引用。** 镜像克隆会设置 `remote.origin.mirror=true`，向该远端推送时默认采用镜像语义。先核对目标与预演结果。
+
+设置一个或多个 `pushurl` 后只向这些地址推送。每个地址独立协商和更新，失败会停止后面的地址并报告进度。不同地址之间无法做原子提交。常规推送可直接指定 `main:refs/review/topic`。服务端可用 `transfer.hideRefs`、`uploadpack.hideRefs`、`receive.hideRefs` 约束可见范围。内部状态命名空间和远端跟踪的符号 HEAD 受保护。
+
+配置好[签名程序](integration.md)后，使用 `push --signed -o ci.skip origin main` 对本次更新签名。签名推送与签名提交是独立操作。`--signed=if-asked` 只在对端通告能力时签名。多次指定 `-o` 或 `--push-option` 会按顺序传给接收钩子，可读取 `GIT_PUSH_OPTION_COUNT` 和 `GIT_PUSH_OPTION_0` 等变量。
+
+接收端设置私有的 `receive.certNonceSeed` 后发布签名挑战。不要把种子放进版本库。Revfloe 的 `receive.requireSignedPush=true` 要求提供证书，启用前先配置种子、验证密钥和签名者策略。服务器将证书与引用命令和选项逐项核对，再交给签名程序验证。钩子可读取 `GIT_PUSH_CERT`、`GIT_PUSH_CERT_STATUS` 和 `GIT_PUSH_CERT_NONCE_STATUS`。服务责任方仍需配置访问控制。参考 [Git 传输协议](https://git-scm.com/docs/gitprotocol-pack)。
+
 ## 只取一部分历史
 
 ```sh

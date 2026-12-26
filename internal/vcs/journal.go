@@ -100,6 +100,9 @@ func (r *repo) loadTransaction(state string) (*transaction, error) {
 	if err = json.Unmarshal(raw, t); err != nil || t.Version != 1 || len(t.Changes) == 0 || t.Operation == "" {
 		return nil, errors.New("invalid transaction manifest")
 	}
+	if t.IndexPath != r.indexFile {
+		return nil, errors.New("restore the original GIT_INDEX_FILE for transaction recovery")
+	}
 	for _, c := range t.Changes {
 		if c == nil {
 			return nil, errors.New("invalid transaction entry")

@@ -15,7 +15,7 @@
 
 Revfloe 可以直接读写 Git 的 SHA-1 和 SHA-256 仓库。在本地创建分支、提交和合并，联网后可通过 SSH 或 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和 Git 协议均由 Go 实现。SSH 使用系统 OpenSSH，HTTPS 可使用已有的 Git 凭据助手。
 
-**0.11.0-dev** 新增 [Reftable、提交图、多包索引和可达性位图](docs/large-repositories.md)。在文件多、历史长的项目里，可以启用文件监控、并行检出和后台维护。项目仍在开发中，重要仓库建议先在副本中验证。
+**0.12.0-dev** 支持 [SSH 与 OpenPGP 签名、钩子和分层配置](docs/integration.md)，新增[镜像同步与签名推送](docs/remotes.md)。脚本现在可以读取 `status --porcelain=v2 -z` 和 `cat-file --batch`，或用 `fast-export`、`fast-import` 交换历史。项目仍在开发中，重要仓库建议先在副本中验证。
 
 ## 安装
 
@@ -110,6 +110,16 @@ revfloe ls-files --eol cmd/revfloe/main.go
 
 本项目的 [`.gitattributes`](.gitattributes) 将 Go 源码和文档的换行固定为 LF，并将图标、PNG 和 ZIP 标为二进制。修改规则后，参考[已有文件的规范化步骤](docs/attributes.md)检查暂存差异。
 
+## 让工具读取仓库状态
+
+```sh
+revfloe status --porcelain=v2 --branch
+revfloe for-each-ref --format="%(refname:short) %(objectname:short) %(subject)" refs/heads
+revfloe config --show-scope --show-origin --get-all user.email
+```
+
+需要解析路径时，在 `status` 后加 `-z`。签名需要本机 GnuPG 或 OpenSSH。运行钩子前请先检查仓库来源和 `core.hooksPath`。参阅[工具集成指南](docs/integration.md)和[命令参考](docs/commands.md)。
+
 ## 加速历史查询
 
 在有提交的完整仓库中，可先建立提交图。下面的命令会写入辅助索引，分支和提交 ID 保持不变。
@@ -161,7 +171,7 @@ go test -race ./...
 go vet ./...
 ```
 
-完整互操作测试需要系统 Git。测试会在临时目录里分别使用 Revfloe 和 Git 读写仓库，并通过独立子进程模拟事务中断。竞态检测需要平台支持和可用的 C 工具链。
+完整互操作测试需要系统 Git、OpenSSH 和 GnuPG。[测试方法](docs/testing.md)说明如何对照 Git 上游测试数据。测试会在临时目录里分别使用 Revfloe 和 Git 读写仓库，并通过独立子进程模拟事务中断。竞态检测需要平台支持和可用的 C 工具链。
 
 [源码架构](docs/architecture.md) · [测试方法](docs/testing.md) · [开发指南](docs/development.md)
 

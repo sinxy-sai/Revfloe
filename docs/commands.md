@@ -1,6 +1,6 @@
 # 命令参考
 
-`revfloe [-C 目录] 命令 [参数]`。使用 `--` 分隔选项和以短横线开头的文件名。`revfloe <命令> --help` 显示该命令的用法。失败时程序将错误写到标准错误流并返回非零退出码。
+`revfloe [-C 目录] [-c 键=值] [--git-dir 路径] [--work-tree 路径] 命令 [参数]`。使用 `--` 分隔选项和以短横线开头的文件名。`revfloe <命令> --help` 显示该命令的用法。失败时程序将错误写到标准错误流并返回非零退出码。
 
 ## 仓库与协作
 
@@ -9,10 +9,13 @@
 | `init [-b 分支] [--object-format=sha256] [--ref-format=reftable] [目录]` | 创建工作仓库。`--git` 使用 .git，`--bare` 创建裸仓库 |
 | `clone [--git] [-o 名称] [-b 分支或标签] 源 [目录]` | 默认远端为 origin。可用 `--single-branch`、`--no-single-branch` 和 `--no-tags` |
 | `clone --depth 数量 源 [目录]` | [浅克隆](remotes.md)，还可按 `--shallow-since 日期` 或 `--shallow-exclude 引用` 选取历史 |
+| `clone --mirror 源 目录`、`clone --bare 源 目录` | [镜像或裸克隆](remotes.md)，可用 `--bundle-uri` 预置对象 |
+| `push --mirror`、`push --signed -o 选项` | 镜像可删除远端独有引用。签名推送需要对端支持 |
+| `config --list --show-scope --show-origin` | 查看[配置来源](integration.md)。输出可能包含敏感信息 |
 | `config 键 [值]` | 读取或设置用户身份、日志、索引、`protocol.version` 及[换行与路径配置](working-tree.md) |
 | `remote [-v]` | 列出远端及地址 |
 | `remote add 名称 地址`、`remote get-url [--push] 名称` | 添加远端或显示读取、推送地址 |
-| `remote set-url [--push] 名称 地址` | 修改默认地址或单独设置推送地址 |
+| `remote set-url [--add] [--push] 名称 地址` | 修改默认地址或单独设置推送地址 |
 | `remote show [-n] 名称`、`remote update [-p] [名称...]` | 查看远端与过期项，或按远端逐个抓取 |
 | `remote rename 旧名 新名`、`remote remove 名称` | 迁移或删除本地远端配置、跟踪引用和关联日志 |
 | `remote set-branches [--add] 名称 分支...` | 替换或扩展抓取范围 |
@@ -67,6 +70,7 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `rm [-r] [--cached] [-f] 路径...` | 删除跟踪项，--cached 保留磁盘文件 |
 | `check-ignore 路径...` | 显示命中忽略规则的路径 |
 | `mv 源 目标` | 移动已跟踪的普通文件并更新索引，先暂存文件上的修改 |
+| `status --porcelain=v2 --branch -z -uall` | [工具输出](integration.md)，包含分支、各阶段模式、对象 ID 和路径 |
 | `status [-s] [-M]` | 显示暂存、未暂存、冲突和未跟踪路径。用 `--no-renames` 分开显示删除和新增 |
 | `diff [--cached] [修订] [-- 路径...]` | 默认比较索引和工作区，加 `--cached` 比较 HEAD 和索引。可选 `--name-only`、`--name-status` 或 `--check` |
 | `diff [-M百分比] 修订 修订 [-- 路径...]` | 比较两份历史快照，使用 `-M90%` 调整改名阈值 |
@@ -82,6 +86,8 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 
 | 命令 | 作用 |
 | --- | --- |
+| `commit -S -m 消息`、`tag -s -m 消息 标签` | [签署提交和附注标签](integration.md)，`-u` 可为标签指定密钥 |
+| `verify-commit 提交`、`verify-tag 标签` | 验证 SSH 或 OpenPGP 签名，可用 `log --show-signature` 查看历史签名 |
 | `branch [名称 [起点]]`、`branch -d 名称` | 列出、创建或删除已合并的分支。--show-current 查看当前分支 |
 | `branch -r`、`branch -a`、`branch -rd 远端/分支` | 查看远端跟踪分支、所有分支或删除本地跟踪引用 |
 | `branch -u 远端/分支 [本地分支]`、`branch --unset-upstream` | 设置或取消分支上游 |
@@ -115,6 +121,8 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `format-patch -1 HEAD`、`format-patch -o 目录 A..B` | 导出一封或一组邮件补丁，`--stdout` 合并输出到标准输出 |
 | `am [-3] [邮箱文件...]` | 以原作者导入。暂停后可用 `--show-current-patch`、`--continue`、`--skip`、`--abort`、`--quit` |
 | `patch-id [--stable]` | 计算补丁标识，也支持 `--unstable` 和 `--verbatim` |
+
+用 `send-email --dry-run --to reader@example.org 0001-change.patch` 检查邮件内容。实际发送需要指定 `--smtp-server` 或配置 `sendemail.smtpserver`，值为本地 sendmail 兼容程序的绝对路径。收件人来自显式 `--to`、`--cc` 或对应配置。发送前核对地址和正文。
 
 ## 引用日志与事务
 
@@ -152,11 +160,33 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 
 [大仓库指南](large-repositories.md)介绍格式选择、索引、并行参数与任务配置。[维护指南](maintenance.md)介绍保留期、文件锁、备份和管道示例。
 
+## 底层对象与引用
+
+| 命令 | 作用 |
+| --- | --- |
+| `check-ref-format [--branch] 名称` | 验证引用名语法。实际写入还会检查平台路径限制 |
+| `for-each-ref [--sort=字段] [--format=格式] [前缀...]` | 输出引用、对象、提交身份和上游字段，可按可达性筛选 |
+| `symbolic-ref [--short] HEAD` | 查询符号引用。指定第二个引用名更新目标，`-d` 删除非 HEAD 符号引用 |
+| `update-ref 引用 新值 [预期旧值]` | 有旧值时进行比较后更新。`-d` 删除，`--stdin [-z]` 在一次事务中处理多条 create、update、verify 和 delete |
+| `name-rev [--name-only] 修订`、`cherry [-v] 上游 [分支]` | 使用引用和父边命名提交，或查找补丁等价提交 |
+| `replace 原对象 替代对象` | 设置同类型替代引用。用 `replace -d 原对象` 移除，`--no-replace-objects` 临时读取原始内容 |
+| `read-tree 树`、`write-tree` | 替换索引或把当前索引写成树。`read-tree --empty` 清空索引，`-m -u` 同步工作区 |
+| `mktree [-z] [--batch]`、`mktag` | 从标准输入校验并创建目录树或附注标签对象 |
+| `commit-tree 树 [-p 父提交] [-m 消息]` | 创建提交对象，不移动分支。可多次传入 `-p` 或 `-m` |
+| `diff-index [--cached] 树`、`diff-files`、`diff-tree -r A B` | 比较树与索引或工作区、索引与工作区、两棵树，默认输出原始改动记录 |
+| `merge-tree --write-tree 左 右` | 写出合并树并报告冲突阶段，不更新工作树或当前分支 |
+| `merge-file [-p] 当前 基础 另一侧` | 三方合并文本，`-p` 输出到标准输出，省略时修改第一个文件 |
+| `unpack-objects [-n]`、`prune-packed [-n]` | 读取标准输入中的完整 Pack 并展开缺失对象，或清理已验证包中的重复松散对象。先用 `-n` 预演 |
+| `fast-export --all --use-done-feature`、`fast-import --done` | 用标记和长度前缀交换历史。显式结束标记可检测截断。导入结束后一次性发布引用 |
+
+使用 `fast-import` 时建议目标为新裸仓库。导入支持常见 blob、commit、reset、tag、M、D、R、C、deleteall、from 和 merge 指令。导出使用完整文件树和复用对象标记。要保留签名提交或非标准对象头，请用 [Bundle](projects.md) 传输原始对象。
+
 ## 底层检查
 
 | 命令 | 作用 |
 | --- | --- |
 | `hash-object [-w] [-t 类型] 文件` | 计算对象 ID，`-w` 保存对象。`--path 名称` 指定属性匹配路径，`--no-filters` 使用原始内容 |
+| `cat-file --batch`、`--batch-check`、`--batch-command` | 按行或 NUL 分隔批量读取对象和属性 |
 | `cat-file -p/-s/-t 对象` | 查看对象内容、大小或类型 |
 | `ls-files [-s] [-v] [-z] [路径...]` | 查看阶段与标志。`-u` 仅列冲突，`--resolve-undo` 查看解决记录，`--eol` 查看换行 |
 | `ls-tree [-r] 修订` | 查看目录树 |

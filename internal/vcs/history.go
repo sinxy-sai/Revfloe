@@ -136,8 +136,12 @@ func (r *repo) commitIndex(message string, w io.Writer) error {
 			}
 			message = string(data)
 		}
-	} else if maps.Equal(files, before) {
+	} else if maps.Equal(files, before) && !r.runOpts.has("--allow-empty") {
 		return errors.New("nothing to commit")
+	}
+	message, err = r.hookMessage(message)
+	if err != nil {
+		return err
 	}
 	id, err := r.newCommit(files, parents, message)
 	if err != nil {
@@ -601,6 +605,15 @@ func (r *repo) finishMerge(ref, tip string, others []string, label, message stri
 			return nil
 		}
 		return mergeConflict{fmt.Errorf("merge conflicts in %s. Resolve with add or rm, then run merge --continue or merge --abort", strings.Join(keys(conflicts), ", "))}
+	}
+	if !opt.has("--no-verify") {
+		if e := r.hook("pre-merge-commit", nil, nil); e != nil {
+			return e
+		}
+	}
+	message, err = r.hookMessage(message)
+	if err != nil {
+		return err
 	}
 	id, err := r.newCommit(files, append([]string{tip}, others...), message)
 	if err != nil {

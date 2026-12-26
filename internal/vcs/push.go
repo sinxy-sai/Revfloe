@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 type refUpdate struct {
@@ -13,8 +14,9 @@ type refUpdate struct {
 }
 
 func pushDestination(ref string) bool {
-	return validRef(ref) == nil && !unsafeText(ref) &&
-		(strings.HasPrefix(ref, headsPrefix) || strings.HasPrefix(ref, tagsPrefix))
+	return ref != "HEAD" && validRef(ref) == nil && !unsafeText(ref) &&
+		!(strings.HasPrefix(ref, remotesPrefix) && strings.HasSuffix(ref, "/HEAD")) &&
+		!strings.HasPrefix(ref, "refs/bisect/") && !strings.HasPrefix(ref, "refs/worktree/") && !strings.HasPrefix(ref, "refs/rewritten/")
 }
 
 // A lease is an additional precondition, even for an otherwise valid
@@ -61,6 +63,23 @@ func (r *repo) planPush(name, active string, raw []string, opt options, a *adver
 	local, err := r.refs()
 	if err != nil {
 		return nil, err
+	}
+	if opt.has("--mirror") {
+		if len(raw) > 0 || opt.has("--all") || opt.has("--tags") || opt.has("-u") || opt.has("--set-upstream") || opt.has("--delete") || opt.has("-d") || opt.has("--force-with-lease") {
+			return nil, errors.New("incompatible mirror push options")
+		}
+		var updates []refUpdate
+		for _, ref := range keys(local) {
+			if pushDestination(ref) {
+				updates = append(updates, refUpdate{ref, ref, a.refs[ref], local[ref], true})
+			}
+		}
+		for _, ref := range keys(a.refs) {
+			if local[ref] == "" && pushDestination(ref) {
+				updates = append(updates, refUpdate{"", ref, a.refs[ref], "", true})
+			}
+		}
+		return updates, nil
 	}
 	all, tags := opt.has("--all") || opt.has("--branches"), opt.has("--tags")
 	del := opt.has("--delete") || opt.has("-d")
@@ -119,7 +138,7 @@ func (r *repo) planPush(name, active string, raw []string, opt options, a *adver
 				continue
 			}
 			if !pushDestination(dst) {
-				return nil, errors.New("push destination must be a branch or tag")
+				return nil, errors.New("invalid push destination")
 			}
 			if _, ok := byRef[dst]; ok {
 				return nil, fmt.Errorf("duplicate push destination %s", dst)
@@ -180,7 +199,7 @@ func (r *repo) receiveUpdates(updates []refUpdate, network bool) error {
 	denyDelete := r.boolean("receive", "denydeletes", network)
 	denyForced := r.boolean("receive", "denynonfastforwards", network)
 	for _, u := range updates {
-		if !pushDestination(u.ref) {
+		if !pushDestination(u.ref) || r.hiddenRef(u.ref, "receive") {
 			return errProtocol
 		}
 		if u.ref == active && (!r.bare || u.tip == "") {
@@ -203,7 +222,7 @@ func (r *repo) receiveUpdates(updates []refUpdate, network bool) error {
 					return errors.New("non-fast-forward update denied")
 				}
 			}
-		} else if u.old != "" && (denyForced || !network && !u.force) {
+		} else if strings.HasPrefix(u.ref, tagsPrefix) && u.old != "" && (denyForced || !network && !u.force) {
 			return errors.New("tag update denied")
 		}
 		tips = append(tips, u.tip)
@@ -214,7 +233,10 @@ func (r *repo) receiveUpdates(updates []refUpdate, network bool) error {
 	if _, err = r.reachable(tips, nil); err != nil {
 		return err
 	}
-	return r.deleteRefs(deletes)
+	if err = r.deleteRefs(deletes); err != nil {
+		return err
+	}
+	return r.preReceive(updates)
 }
 
 func (r *repo) recordPush(name string, updates []refUpdate, setUpstream bool) error {
@@ -267,6 +289,42 @@ func (r *repo) recordPush(name string, updates []refUpdate, setUpstream bool) er
 }
 
 func (r *repo) push(remote, active string, raw []string, opt options, w io.Writer) error {
+	urls, e := r.remoteURLs(remote, true)
+	if e != nil {
+		return e
+	}
+	if r.boolean(remoteSection(remote), "mirror", false) {
+		opt["--mirror"] = ""
+	}
+	defer func() { r.pushURL = "" }()
+	for i, loc := range urls {
+		r.pushURL = loc
+		if e := r.pushOne(remote, active, append([]string(nil), raw...), opt, w); e != nil {
+			if len(urls) == 1 {
+				return e
+			}
+			return fmt.Errorf("push destination %d of %d failed, %d already completed: %w", i+1, len(urls), i, e)
+		}
+	}
+	return nil
+}
+func (r *repo) remoteURLs(name string, push bool) ([]string, error) {
+	if push {
+		vals, e := r.remoteValues(name, "pushurl")
+		if e != nil || len(vals) > 0 {
+			return vals, e
+		}
+	}
+	vals, e := r.remoteValues(name, "url")
+	if e != nil {
+		return nil, e
+	}
+	if len(vals) == 0 {
+		return nil, errors.New("unknown remote")
+	}
+	return vals, nil
+}
+func (r *repo) pushOne(remote, active string, raw []string, opt options, w io.Writer) error {
 	a, err := r.advertiseRemote(remote, true)
 	if err != nil {
 		return err
@@ -296,6 +354,15 @@ func (r *repo) push(remote, active string, raw []string, opt options, w io.Write
 	}
 	dry := opt.has("-n") || opt.has("--dry-run")
 	if !dry && len(changed) > 0 {
+		if !opt.has("--no-verify") {
+			loc, e := r.remoteLocation(remote, true)
+			if e != nil {
+				return e
+			}
+			if e = r.hook("pre-push", r.hookUpdates(changed, true), nil, remote, loc); e != nil {
+				return e
+			}
+		}
 		if err = r.pushLFS(remote, tips, a.refs); err != nil {
 			return err
 		}
@@ -305,12 +372,30 @@ func (r *repo) push(remote, active string, raw []string, opt options, w io.Write
 			return err
 		}
 	} else if a.local != nil {
+		opts, e := r.pushOptions()
+		if e != nil {
+			return e
+		}
+		if len(opts) > 0 && !a.local.boolean("receive", "advertisepushoptions", true) {
+			return errors.New("remote does not support push-options")
+		}
+		nonce := a.local.certNonce(time.Now().Unix())
+		cert, e := r.pushCert(changed, opts, nonce, nonce != "")
+		if e != nil {
+			return e
+		}
 		err = a.local.mutate("receive-pack", func() error {
+			if e := a.local.acceptCertificate(cert, changed, opts); e != nil {
+				return e
+			}
 			if err := transfer(r, a.local, tips); err != nil {
 				return err
 			}
 			return a.local.receiveUpdates(changed, false)
 		})
+		if err == nil {
+			a.local.postReceive(changed)
+		}
 	} else {
 		common := map[string]bool{}
 		for _, id := range a.refs {
@@ -334,7 +419,7 @@ func (r *repo) push(remote, active string, raw []string, opt options, w io.Write
 	if err != nil {
 		return err
 	}
-	if !dry {
+	if !dry && !opt.has("--mirror") {
 		err = r.mutate("push", func() error { return r.recordPush(remote, updates, upstream) })
 		if err != nil {
 			return fmt.Errorf("remote accepted push, local tracking failed: %w", err)

@@ -141,36 +141,15 @@ func (specs refspecs) stale(local string, advertised map[string]string) bool {
 }
 
 func (r *repo) remoteValues(name, key string) ([]string, error) {
-	data, err := os.ReadFile(r.file("config"))
-	if err != nil {
-		return nil, err
-	}
-	if strings.EqualFold(configValue(r.file("config"), "extensions", "worktreeconfig"), "true") {
-		extra, e := os.ReadFile(r.file("config.worktree"))
-		if e != nil && !os.IsNotExist(e) {
-			return nil, e
-		}
-		data = append(append(data, '\n'), extra...)
-	}
 	var values []string
-	active := false
-	for _, row := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(row)
-		if strings.HasPrefix(line, "[") {
-			active = line == "["+remoteSection(name)+"]"
-			continue
+	want := sectionKey(remoteSection(name), key)
+	for _, v := range r.configItems() {
+		if v.key == want {
+			values = append(values, v.value)
 		}
-		k, v, ok := strings.Cut(line, "=")
-		if active && ok && strings.EqualFold(strings.TrimSpace(k), key) {
-			v = strings.TrimSpace(v)
-			if strings.HasSuffix(v, "\\") {
-				return nil, errors.New("continued remote settings are unsupported")
-			}
-			if strings.HasPrefix(v, "\"") && strings.HasSuffix(v, "\"") && len(v) > 1 {
-				v = v[1 : len(v)-1]
-			}
-			values = append(values, v)
-		}
+	}
+	if r.cfgErr != nil {
+		return nil, r.cfgErr
 	}
 	return values, nil
 }

@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 type object struct {
@@ -117,6 +116,12 @@ func (r *repo) put(o object) (string, error) {
 }
 
 func (r *repo) read(id string) (object, error) {
+	for i := 0; r.replacements[id] != ""; i++ {
+		if i >= 16 {
+			return object{}, errors.New("replace reference loop")
+		}
+		id = r.replacements[id]
+	}
 	o, err := r.readLocal(id)
 	if err != nil && r.promisor != "" {
 		if ok, e := r.hasObject(id); e == nil && !ok && r.promised(id) {
@@ -190,6 +195,21 @@ func (r *repo) readLoose(id string) (object, error) {
 }
 
 func (r *repo) resolve(name string) (string, error) {
+	if base, kind, ok := strings.Cut(name, "^{"); ok && strings.HasSuffix(kind, "}") {
+		id, e := r.resolve(base)
+		if e != nil {
+			return "", e
+		}
+		kind = strings.TrimSuffix(kind, "}")
+		if kind == "object" {
+			_, e = r.read(id)
+			return id, e
+		}
+		if kind == "" {
+			return r.unTag(id)
+		}
+		return r.peel(id, kind)
+	}
 	if strings.HasPrefix(name, ":") {
 		return r.stageID(name)
 	}
@@ -527,7 +547,10 @@ func (r *repo) signature(role string) (string, error) {
 	if name == "" || email == "" || strings.ContainsAny(name+email, "<>\r\n") {
 		return "", errors.New("configure user.name and user.email")
 	}
-	now := time.Now()
+	now, err := gitDate(os.Getenv("GIT_" + role + "_DATE"))
+	if err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("%s <%s> %d %s", name, email, now.Unix(), now.Format("-0700")), nil
 }
 
@@ -536,7 +559,7 @@ func (r *repo) newCommit(files snapshot, parents []string, message string) (stri
 }
 
 func (r *repo) commitAs(files snapshot, parents []string, message, a string) (string, error) {
-	if strings.TrimSpace(message) == "" {
+	if strings.TrimSpace(message) == "" && !r.runOpts.has("--allow-empty-message") {
 		return "", errors.New("missing commit message (-m)")
 	}
 	if a == "" {
@@ -562,5 +585,5 @@ func (r *repo) commitAs(files snapshot, parents []string, message, a string) (st
 		}
 	}
 	fmt.Fprintf(&b, "author %s\ncommitter %s\n\n%s\n", a, c, strings.TrimRight(message, "\n"))
-	return r.put(object{"commit", b.Bytes()})
+	return r.storeCommit(b.Bytes())
 }

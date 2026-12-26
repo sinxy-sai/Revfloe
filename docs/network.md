@@ -34,7 +34,7 @@ revfloe remote set-url origin git@git.example.org:team/repo.git
 revfloe remote set-url --push origin ssh://git@git.example.org:2222/srv/repo.git
 ```
 
-`pushurl` 优先于 `url` 用于推送。用 `remote -v` 核对两行。读取和写入地址应指向同一仓库。每个远端支持一个读取地址和一个可选的推送地址。设置操作保留原有抓取规则，拒绝替换多值或续行的地址。
+`pushurl` 优先于 `url` 用于推送。用 `remote get-url --push --all origin` 核对所有目标。新增地址使用 `remote set-url --add --push`，详见[多地址同步](remotes.md)。直接替换地址会保留原抓取规则，拒绝覆盖多值或续行配置。
 
 - scp 风格中冒号后面的相对路径按远端用户的工作目录解释。`ssh://` 使用绝对路径，`/~/` 可以指向远端用户目录。IPv6 地址放在方括号内。Windows 的 `C:/work/repo` 仍按本地路径解释。
 - 主机别名、身份文件、密钥口令、代理和已知主机交给 [OpenSSH](https://man.openbsd.org/ssh_config) 处理。Revfloe 不读取私钥。SSH 子进程关闭终端分配、端口转发和代理转发。连接环境可通过 `~/.ssh/config` 或单独的配置文件指定。
@@ -92,6 +92,19 @@ revfloe -C central.git serve --port 9443 --tls-cert server.pem --tls-key server.
 支持 `filter` 的远端可配合 `clone --filter=blob:none` 使用。检出时会按需取回文件对象。本机服务额外提供 `/repo.git/info/lfs/objects/batch` 和相应的对象下载、上传地址。只读模式禁止上传，TLS 令牌权限和 Git 服务一致。LFS 动作使用独立请求，不会跨来源转发仓库凭据。
 
 详细用法见[部分克隆、子模块和 LFS](projects.md)。
+
+## 预置对象与协议扩展
+
+```sh
+revfloe clone --git --bundle-uri=../seed.bundle https://example.org/team/app.git app
+revfloe -c transfer.bundleURI=true clone --git https://example.org/team/app.git app-from-server
+```
+
+显式 `--bundle-uri` 接受本地 Bundle、文件 URI 或 HTTP(S) 地址。自动发现需要对端发布 `bundle-uri`，客户端开启 `transfer.bundleURI`。服务端通过 `bundle.version=1`、`bundle.mode=all` 或 `any` 以及 `bundle.<名称>.uri` 发布列表。克隆会校验 Bundle，把来源分支保存在 `refs/bundles/` 下，随后正常协商缺失历史。可选列表中的单项不可用时，仍可通过常规抓取补齐。
+
+服务端还可配置多条 `uploadpack.blobPackfileUri`。每条依次填写文件对象 ID、Pack 校验值、HTTP(S) 地址，以空格分隔。客户端按协议获取外置 Pack，核对公告校验值和包内数据。对端发送的 URI 必须与当前 HTTP(S) 仓库同源。下载不跟随重定向，也不会附带仓库凭据。普通传输失败不会发布本次抓取的引用。
+
+v2 支持按名请求 `want-ref`、检查 `wanted-refs`、等待 `done` 与按可见引用查询 `object-info`。协商时限制本地起点数量，在分支出现分歧时抽取近期祖先。参考 [Git 协议 v2](https://git-scm.com/docs/gitprotocol-v2) 和 [Bundle URI 设计](https://git-scm.com/docs/bundle-uri)。
 
 ## 协议协商与故障排查
 

@@ -19,6 +19,13 @@ var errNoRepo = errors.New("no Revfloe or Git repository")
 
 type repo struct {
 	sha256, tables bool
+	cfg            *[]cfgEntry
+	cfgErr         error
+	runOpts        options
+	replacements   map[string]string
+	pushEnv        []string
+	pushURL        string
+	indexFile      string
 	stack          *refStack
 	graph          *commitGraph
 	multi          *multiIndex
@@ -55,6 +62,9 @@ func (r *repo) commonDir() string {
 	return r.dir
 }
 func (r *repo) file(name string) string {
+	if name == "index" && r.indexFile != "" {
+		return r.indexFile
+	}
 	dir := r.dir
 	first, _, _ := strings.Cut(name, "/")
 	switch first {
@@ -204,6 +214,26 @@ func openRepo(path string, walk bool) (*repo, error) {
 	return discover(path, walk, false)
 }
 func discover(path string, walk, recovery bool) (*repo, error) {
+	if walk && path == "." && os.Getenv("GIT_DIR") != "" {
+		dir, e := filepath.Abs(os.Getenv("GIT_DIR"))
+		if e != nil {
+			return nil, e
+		}
+		r, e := discover(dir, false, true)
+		if e != nil {
+			return nil, e
+		}
+		if !recovery {
+			state, e := r.journalState()
+			if e != nil {
+				return nil, e
+			}
+			if state == "active" {
+				return nil, interrupted
+			}
+		}
+		return r.withEnvironment()
+	}
 	p, err := canonical(path)
 	if err != nil {
 		return nil, err
@@ -252,6 +282,15 @@ func discover(path string, walk, recovery bool) (*repo, error) {
 			if err := r.loadShallow(); err != nil && !recovery {
 				return nil, err
 			}
+			if !recovery {
+				r.configItems()
+				if r.cfgErr != nil {
+					return nil, r.cfgErr
+				}
+			}
+			if walk && path == "." {
+				return r.withEnvironment()
+			}
 			return r, nil
 		}
 		parent := filepath.Dir(p)
@@ -289,6 +328,16 @@ func configValue(file, section, field string) string {
 }
 
 func (r *repo) config(section, field string) string {
+	if section != "extensions" && !(section == "core" && (field == "bare" || field == "repositoryformatversion")) {
+		k := sectionKey(section, field)
+		s := ""
+		for _, v := range r.configItems() {
+			if v.key == k && (v.scope == "local" || v.scope == "worktree" || v.scope == "command") {
+				s = v.value
+			}
+		}
+		return s
+	}
 	config := r.file("config")
 	if section != "extensions" && strings.EqualFold(configValue(config, "extensions", "worktreeconfig"), "true") {
 		if v := configValue(r.file("config.worktree"), section, field); v != "" {
@@ -306,12 +355,11 @@ func (r *repo) setting(section, name string) string {
 	if v, ok := r.settings[key]; ok {
 		return v
 	}
-	value := r.config(section, name)
-	if value == "" {
-		for _, p := range configPaths() {
-			if value = configValue(p, section, name); value != "" {
-				break
-			}
+	value := ""
+	want := sectionKey(section, name)
+	for _, item := range r.configItems() {
+		if item.key == want {
+			value = item.value
 		}
 	}
 	r.settings[key] = value

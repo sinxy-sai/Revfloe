@@ -37,6 +37,26 @@ go vet ./...
 | [reflog_test.go](../internal/vcs/reflog_test.go) | 与 Git 双向核对日志、日期定位、过期、删除、裸仓库策略和远端同步 |
 | [transaction_test.go](../internal/vcs/transaction_test.go) | 子进程退出、二次中断、锁归属、备份损坏、外部编辑、多个引用和空文件 |
 
+## 验证签名、工具和协议
+
+```sh
+go test -count=1 -v ./internal/vcs -run 'Test(SigningInterop|LayeredConfig|ConditionalConfig|CommitAndRemoteHooks|HookCheckout|IDEAndEnvironment|GitPlumbing|MachineInterop|GitLoosePack|ImportExportGit|MirrorAndMultiplePush|PushCertificates|GitReceivesSignedPush|V2Extensions)'
+```
+
+签名用例在临时目录生成 SSH 密钥和允许签名者列表。OpenPGP 用例在 Unix 上使用独立的 GnuPG 主目录和临时代理。Windows 跳过该子用例。签名推送测试同时覆盖 Git 作为发送端和接收端。URI 用例通过本地 HTTP 服务模拟数据截断、重试和错误校验值。邮件测试只检查 `--dry-run` 输出。
+
+机器输出对照包括带 NUL 的状态、重命名、冲突、对象批处理、树、差异和引用字段。流式迁移对照检查双向导入后的引用 ID 并运行独立 Git 的 `fsck --strict`。
+
+## 对照 Git 官方测试数据
+
+将 `REVFLOE_GIT_TEST_DIR` 指向 Git 源码的 `t` 目录，例如在 Unix 下执行以下命令。
+
+```sh
+REVFLOE_GIT_TEST_DIR=/path/to/git/t go test -count=1 -v ./internal/vcs -run '^TestUpstreamRefVectors$'
+```
+
+[测试适配器](../internal/vcs/upstream_test.go)只读取 [Git v2.44.0 的 t1402](https://github.com/git/git/blob/v2.44.0/t/t1402-check-ref-format.sh) 中声明的引用名、选项、有效性和规范化期望，不执行上游 Shell 脚本。该版本有 94 条可提取用例。输出包含执行条数，失败时会列出原始用例和结果。没有设置路径时仅跳过上游数据测试。依赖切换分支的场景由本地测试另行对照。这个基准不能代表整个 Git 测试套件的通过率。
+
 ## 验证项目和日常命令
 
 ```sh

@@ -99,7 +99,7 @@ func (r *repo) repositoryExtensions() error {
 // A configured remote alone never turns an arbitrary missing object into
 // a promise. Only blob edges from a marked pack may be deferred.
 func (r *repo) promised(id string) bool {
-	if r.promisor == "" || r.fetching || !validOID(id) {
+	if os.Getenv("GIT_NO_LAZY_FETCH") == "1" || r.promisor == "" || r.fetching || !validOID(id) {
 		return false
 	}
 	if r.promises == nil {

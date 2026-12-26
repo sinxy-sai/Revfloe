@@ -282,7 +282,7 @@ func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary,
 			return errors.New("remote does not support relative deepening")
 		}
 	}
-	want, have := map[string]bool{}, map[string]bool{}
+	want := map[string]bool{}
 	for _, id := range wants {
 		want[id] = true
 	}
@@ -290,14 +290,24 @@ func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary,
 	if err != nil {
 		return err
 	}
-	for name, id := range refs {
-		if strings.HasPrefix(name, "refs/heads/") || strings.HasPrefix(name, "refs/remotes/") {
-			have[id] = true
+	have := r.negotiationHaves(refs)
+	requested := map[string]string{}
+	names := map[string]string{}
+	if s.version == 2 && s.feature("fetch", "ref-in-want") {
+		for _, name := range keys(s.refs) {
+			if strings.HasPrefix(name, "refs/") {
+				names[s.refs[name]] = name
+			}
 		}
 	}
 	var lines []string
 	for _, id := range keys(want) {
-		lines = append(lines, "want "+id)
+		if ref := names[id]; ref != "" {
+			lines = append(lines, "want-ref "+ref)
+			requested[ref] = id
+		} else {
+			lines = append(lines, "want "+id)
+		}
 	}
 	for _, id := range keys(r.shallow) {
 		lines = append(lines, "shallow "+id)
@@ -332,6 +342,28 @@ func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary,
 	if d.fresh {
 		clear(have)
 	}
+	// v0/v1 may reply to every have while we are still writing the
+	// request. Keep one stateful round within the pipe's buffering budget.
+	if s.version != 2 && s.stream != nil && len(have) > 32 {
+		limited := map[string]bool{}
+		for _, ref := range keys(refs) {
+			if id := refs[ref]; have[id] {
+				limited[id] = true
+			}
+			if len(limited) == 32 {
+				break
+			}
+		}
+		if len(limited) < 32 {
+			for _, id := range keys(have) {
+				limited[id] = true
+				if len(limited) == 32 {
+					break
+				}
+			}
+		}
+		have = limited
+	}
 	firstHave := len(lines)
 	for _, id := range keys(have) {
 		lines = append(lines, "have "+id)
@@ -344,6 +376,11 @@ func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary,
 		args := []string{"thin-pack", "ofs-delta", "no-progress"}
 		if followTags {
 			args = append(args, "include-tag")
+		}
+		uris := s.http != nil && s.feature("fetch", "packfile-uris")
+		if uris {
+			scheme, _, _ := strings.Cut(s.http.location, ":")
+			args = append(args, "packfile-uris "+scheme)
 		}
 		args = append(args, lines...)
 		return s.exchange(s.command("fetch", args), func(src io.Reader) error {
@@ -359,12 +396,49 @@ func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary,
 					return err
 				}
 			}
+			if strings.TrimSuffix(string(header), "\n") == "wanted-refs" {
+				if err = readSection(src, func(line string) error {
+					id, name, ok := strings.Cut(line, " ")
+					if !ok || id == "" || requested[name] != id {
+						return errProtocol
+					}
+					delete(requested, name)
+					return nil
+				}); err != nil {
+					return err
+				}
+				if header, err = nextPacket(src); err != nil {
+					return err
+				}
+			}
+			if len(requested) > 0 {
+				return errors.New("missing wanted refs")
+			}
+			if uris && strings.TrimSuffix(string(header), "\n") == "packfile-uris" {
+				count := 0
+				if err = readSection(src, func(line string) error {
+					count++
+					if count > 64 {
+						return errProtocol
+					}
+					return s.receivePackURI(r, line)
+				}); err != nil {
+					return err
+				}
+				if header, err = nextPacket(src); err != nil {
+					return err
+				}
+			}
 			if strings.TrimSuffix(string(header), "\n") != "packfile" {
 				return errProtocol
 			}
 			_, err = r.readPack(&bandReader{src: src})
 			return err
 		}, true)
+	}
+	detailed := s.supports("multi_ack_detailed") && len(have) > 1
+	if detailed {
+		lines[0] += " multi_ack_detailed"
 	}
 	for _, cap := range []string{"ofs-delta", "thin-pack", "no-progress", "side-band-64k", "include-tag"} {
 		if s.supports(cap) && (cap != "include-tag" || followTags) {
@@ -400,20 +474,59 @@ func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary,
 				return err
 			}
 		}
-		ack, err := nextPacket(src)
-		if err != nil {
+		reader := bufio.NewReader(src)
+		if err := readFetchACKs(reader, have, detailed); err != nil {
 			return err
 		}
-		a := strings.TrimSuffix(string(ack), "\n")
-		if a != "NAK" && !(strings.HasPrefix(a, "ACK ") && have[a[4:]]) {
+		src = reader
+		if s.supports("side-band-64k") {
+			src = &bandReader{src: reader}
+		}
+		if _, err := r.readPack(src); err != nil {
+			return err
+		}
+		if reader.Buffered() != 0 {
+			return errProtocol
+		}
+		return nil
+	}, true)
+}
+
+// Some upload-pack versions send a second plain ACK when a commit and
+// its parent are both common. Never feed a control packet to the pack
+// decoder. Peek without consuming either a raw PACK or side-band framing.
+func readFetchACKs(src *bufio.Reader, have map[string]bool, detailed bool) error {
+	for i := 0; i <= len(have); i++ {
+		raw, e := nextPacket(src)
+		if e != nil {
+			return e
+		}
+		row := strings.TrimSuffix(string(raw), "\n")
+		if row == "NAK" && i == 0 {
+			return nil
+		}
+		words := strings.Split(row, " ")
+		if len(words) < 2 || words[0] != "ACK" || !have[words[1]] {
 			return errors.New("invalid upload-pack acknowledgement")
 		}
-		if s.supports("side-band-64k") {
-			src = &bandReader{src: src}
+		if len(words) == 3 && detailed && (words[2] == "common" || words[2] == "ready") {
+			continue
 		}
-		_, err = r.readPack(src)
-		return err
-	}, true)
+		if len(words) != 2 {
+			return errProtocol
+		}
+		if detailed || i+1 >= len(have) {
+			return nil
+		}
+		prefix, e := src.Peek(8)
+		if e != nil {
+			return e
+		}
+		if !bytes.Equal(prefix[4:], []byte("ACK ")) || bytes.Equal(prefix[:4], []byte("PACK")) {
+			return nil
+		}
+	}
+	return errProtocol
 }
 
 func (s *wireSession) push(r *repo, updates []refUpdate, ids []string, atomic bool) error {
@@ -438,9 +551,35 @@ func (s *wireSession) push(r *repo, updates []refUpdate, ids []string, atomic bo
 	if s.supports("side-band-64k") {
 		caps += " side-band-64k"
 	}
+	pushOptions, e := r.pushOptions()
+	if e != nil {
+		return e
+	}
+	if len(pushOptions) > 0 {
+		if !s.supports("push-options") {
+			return errors.New("server does not support push-options")
+		}
+		caps += " push-options"
+	}
+	cert, e := r.pushCert(updates, pushOptions, s.caps["push-cert"], s.supports("push-cert"))
+	if e != nil {
+		return e
+	}
 	var req strings.Builder
 	for _, id := range keys(r.shallow) {
 		req.WriteString(packet("shallow " + id + "\n"))
+	}
+	if len(cert) > 0 {
+		req.WriteString(packet("push-cert\x00" + caps + "\n"))
+		for _, line := range strings.SplitAfter(string(cert), "\n") {
+			if len(line) > maxPacket-4 {
+				return errProtocol
+			}
+			if line != "" {
+				req.WriteString(packet(line))
+			}
+		}
+		req.WriteString(packet("push-cert-end\n"))
 	}
 	var refs []string
 	pack := false
@@ -455,11 +594,22 @@ func (s *wireSession) push(r *repo, updates []refUpdate, ids []string, atomic bo
 		if len(cmd) > maxPacket-5 || req.Len()+len(cmd)+9 > maxControlBytes {
 			return errProtocol
 		}
-		req.WriteString(packet(cmd + "\n"))
+		if len(cert) == 0 {
+			req.WriteString(packet(cmd + "\n"))
+		}
 		refs = append(refs, u.ref)
 		pack = pack || u.tip != ""
 	}
 	req.WriteString("0000")
+	if len(pushOptions) > 0 {
+		for _, v := range pushOptions {
+			req.WriteString(packet(v))
+		}
+		req.WriteString("0000")
+	}
+	if req.Len() > maxControlBytes {
+		return errProtocol
+	}
 	return s.exchange(func(dst io.Writer) error {
 		if _, err := io.WriteString(dst, req.String()); err != nil {
 			return err

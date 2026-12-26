@@ -222,6 +222,11 @@ func (r *repo) historyCommand(cmd string, args []string, o options, w io.Writer)
 	}
 	var g graphLanes
 	for i, v := range vs {
+		if o.has("--show-signature") {
+			if e := r.verifyObject("commit", v.id, nil, w); e != nil && e.Error() != "unsigned commit" {
+				fmt.Fprintln(w, e)
+			}
+		}
 		if cmd == "rev-list" {
 			if o.has("--format") || o.has("--pretty") {
 				fmt.Fprint(w, "commit ")
@@ -247,7 +252,14 @@ func (r *repo) historyCommand(cmd string, args []string, o options, w io.Writer)
 		first, more, edges := g.draw(v, o)
 		line := v.pretty(o, names)
 		if line != "" {
-			fmt.Fprintln(w, first+strings.ReplaceAll(line, "\n", "\n"+more))
+			end := "\n"
+			if o.has("-z") {
+				end = "\x00"
+			}
+			if i == len(vs)-1 && strings.HasPrefix(o.get("--format", o["--pretty"]), "format:") {
+				end = ""
+			}
+			fmt.Fprint(w, first+strings.ReplaceAll(line, "\n", "\n"+more), end)
 		}
 		if edges != "" {
 			fmt.Fprintln(w, edges)
