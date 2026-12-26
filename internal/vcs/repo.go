@@ -1,0 +1,436 @@
+// Package vcs implements Revfloe's Git-compatible storage and commands.
+package vcs
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+const metadata = ".revfloe"
+
+type repo struct {
+	root   string
+	dir    string
+	bare   bool
+	packed map[string]packLocation
+}
+
+func exists(p string) bool              { _, err := os.Lstat(p); return err == nil }
+func isDir(p string) bool               { st, err := os.Stat(p); return err == nil && st.IsDir() }
+func (r *repo) file(name string) string { return filepath.Join(r.dir, filepath.FromSlash(name)) }
+func (r *repo) work(name string) string { return filepath.Join(r.root, filepath.FromSlash(name)) }
+
+func canonical(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+func key(s string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(s)
+	}
+	return s
+}
+
+func reserved(name string) bool {
+	return strings.EqualFold(name, ".git") || strings.EqualFold(name, metadata)
+}
+
+func safeName(name string) error {
+	if !filepath.IsLocal(filepath.FromSlash(name)) || strings.ContainsAny(name, "\\:\x00\r\n") {
+		return fmt.Errorf("unsafe path %q", name)
+	}
+	for _, p := range strings.Split(name, "/") {
+		if p == "" || p == "." || p == ".." || reserved(p) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
+			return fmt.Errorf("unsafe path %q", name)
+		}
+	}
+	return nil
+}
+
+func validRef(name string) error {
+	if name == "HEAD" {
+		return nil
+	}
+	if !strings.HasPrefix(name, "refs/") || safeName(name) != nil || strings.ContainsAny(name, " ~^?*[\t") ||
+		strings.Contains(name, "..") || strings.Contains(name, "@{") {
+		return fmt.Errorf("invalid ref %q", name)
+	}
+	for _, p := range strings.Split(name, "/") {
+		if strings.HasPrefix(p, ".") || strings.HasSuffix(p, ".lock") {
+			return fmt.Errorf("invalid ref %q", name)
+		}
+	}
+	return nil
+}
+
+func branchRef(name string) (string, error) {
+	if name == "HEAD" || strings.HasPrefix(name, "-") {
+		return "", fmt.Errorf("invalid branch %q", name)
+	}
+	ref := "refs/heads/" + name
+	return ref, validRef(ref)
+}
+
+// A sibling lock is also the replacement file. Never remove a lock we did not create.
+func atomicFile(path string, data []byte, check func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	temp := path + ".lock"
+	f, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			f.Close()
+			os.Remove(temp)
+		}
+	}()
+	if check != nil {
+		if err = check(); err != nil {
+			return err
+		}
+	}
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	err = os.Rename(temp, path)
+	committed = err == nil
+	return err
+}
+
+func write(path, data string) error { return atomicFile(path, []byte(data), nil) }
+
+func initRepo(path, branch string, bare, native bool) (*repo, error) {
+	ref, err := branchRef(branch)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.MkdirAll(path, 0755); err != nil {
+		return nil, err
+	}
+	root, err := canonical(path)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(root, metadata)
+	if native {
+		dir = filepath.Join(root, ".git")
+	}
+	if bare {
+		dir = root
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) > 0 {
+			return nil, fmt.Errorf("%s is not empty", root)
+		}
+	} else {
+		if exists(filepath.Join(root, ".git")) || exists(filepath.Join(root, metadata)) {
+			return nil, fmt.Errorf("repository already exists in %s", root)
+		}
+		if err = os.Mkdir(dir, 0755); err != nil {
+			return nil, err
+		}
+	}
+	r := &repo{root: root, dir: dir, bare: bare}
+	for _, p := range []string{"objects/pack", "objects/info", "refs/heads", "refs/tags", "info"} {
+		if err = os.MkdirAll(r.file(p), 0755); err != nil {
+			return nil, err
+		}
+	}
+	config := fmt.Sprintf("[core]\n\trepositoryformatversion = 0\n\tbare = %t\n\tfilemode = %t\n", bare, runtime.GOOS != "windows")
+	if err = write(r.file("config"), config); err != nil {
+		return nil, err
+	}
+	if err = write(r.file("HEAD"), "ref: "+ref+"\n"); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func openRepo(path string, walk bool) (*repo, error) {
+	p, err := canonical(path)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		for _, d := range []string{metadata, ".git", ""} {
+			dir := filepath.Join(p, d)
+			if d != "" && !exists(dir) {
+				continue
+			}
+			if d == "" && !(exists(filepath.Join(dir, "HEAD")) && isDir(filepath.Join(dir, "objects"))) {
+				continue
+			}
+			if !isDir(dir) || !exists(filepath.Join(dir, "HEAD")) {
+				return nil, fmt.Errorf("unsupported repository: %s", dir)
+			}
+			r := &repo{root: p, dir: dir, bare: d == ""}
+			if v := r.config("core", "repositoryformatversion"); v != "" && v != "0" {
+				return nil, fmt.Errorf("unsupported repository version %s", v)
+			}
+			if d == "" && strings.EqualFold(r.config("core", "bare"), "false") {
+				if walk {
+					return nil, errors.New("run the command from the worktree, outside its metadata directory")
+				}
+				r.bare = false
+				r.root = filepath.Dir(p)
+			}
+			if exists(r.file("shallow")) || exists(r.file("commondir")) {
+				return nil, errors.New("shallow and linked worktrees are not supported")
+			}
+			return r, nil
+		}
+		parent := filepath.Dir(p)
+		if !walk || parent == p {
+			return nil, fmt.Errorf("no Revfloe or Git repository at %s", path)
+		}
+		p = parent
+	}
+}
+
+func configValue(file, section, field string) string {
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	scan := bufio.NewScanner(f)
+	current, value := "", ""
+	for scan.Scan() {
+		line := strings.TrimSpace(scan.Text())
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			current = strings.TrimSpace(line[1 : len(line)-1])
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if ok && current == section && strings.EqualFold(strings.TrimSpace(k), field) {
+			value = strings.Trim(strings.TrimSpace(v), "\"")
+		}
+	}
+	return value
+}
+
+func (r *repo) config(section, field string) string {
+	return configValue(r.file("config"), section, field)
+}
+
+func (r *repo) setting(section, name string) string {
+	if v := r.config(section, name); v != "" {
+		return v
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	if v := configValue(filepath.Join(home, ".gitconfig"), section, name); v != "" {
+		return v
+	}
+	return configValue(filepath.Join(home, ".config", "git", "config"), section, name)
+}
+
+func (r *repo) appendConfig(section string, pairs ...string) error {
+	if strings.ContainsAny(section, "]\r\n") {
+		return errors.New("invalid config section")
+	}
+	path := r.file("config")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	text := "\n[" + section + "]\n"
+	for i := 0; i < len(pairs); i += 2 {
+		if strings.ContainsAny(pairs[i+1], "\r\n\x00") {
+			return errors.New("invalid config value")
+		}
+		text += "\t" + pairs[i] + " = " + pairs[i+1] + "\n"
+	}
+	return atomicFile(path, append(data, text...), func() error {
+		return unchanged(path, data)
+	})
+}
+
+func unchanged(path string, old []byte) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) && old == nil {
+		return nil
+	}
+	if err != nil || string(b) != string(old) {
+		return fmt.Errorf("%s changed concurrently", path)
+	}
+	return nil
+}
+
+func (r *repo) packedRefs() (map[string]string, error) {
+	m := map[string]string{}
+	b, err := os.ReadFile(r.file("packed-refs"))
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
+			continue
+		}
+		oid, name, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok || !validOID(oid) || validRef(name) != nil {
+			return nil, errors.New("invalid packed-refs")
+		}
+		m[name] = oid
+	}
+	return m, nil
+}
+
+func (r *repo) ref(name string) (string, error) {
+	for depth := 0; depth < 16; depth++ {
+		if err := validRef(name); err != nil {
+			return "", err
+		}
+		path := r.file(name)
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) || isDir(path) {
+			m, e := r.packedRefs()
+			return m[name], e
+		}
+		if err != nil {
+			return "", err
+		}
+		data := strings.TrimSpace(string(b))
+		if strings.HasPrefix(data, "ref: ") {
+			name = data[5:]
+			continue
+		}
+		if !validOID(data) {
+			return "", fmt.Errorf("invalid ref %s", name)
+		}
+		return data, nil
+	}
+	return "", errors.New("symbolic ref loop")
+}
+
+func (r *repo) head() (string, string, error) {
+	data, err := os.ReadFile(r.file("HEAD"))
+	if err != nil {
+		return "", "", err
+	}
+	name := strings.TrimSpace(string(data))
+	if strings.HasPrefix(name, "ref: refs/heads/") {
+		name = name[5:]
+		id, err := r.ref(name)
+		return name, id, err
+	}
+	if !validOID(name) {
+		return "", "", errors.New("invalid HEAD")
+	}
+	return "HEAD", name, nil
+}
+
+func (r *repo) update(name, old, oid string) error {
+	if err := validRef(name); err != nil {
+		return err
+	}
+	if !validOID(oid) {
+		return errors.New("invalid target object id")
+	}
+	return atomicFile(r.file(name), []byte(oid+"\n"), func() error {
+		now, err := r.ref(name)
+		if err != nil {
+			return err
+		}
+		if old != now {
+			return fmt.Errorf("%s changed or already exists", name)
+		}
+		return nil
+	})
+}
+
+func (r *repo) refs() (map[string]string, error) {
+	m, err := r.packedRefs()
+	if err != nil {
+		return nil, err
+	}
+	err = filepath.WalkDir(r.file("refs"), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || strings.HasSuffix(p, ".lock") {
+			return nil
+		}
+		rel, err := filepath.Rel(r.dir, p)
+		if err != nil {
+			return err
+		}
+		ref := filepath.ToSlash(rel)
+		id, err := r.ref(ref)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			m[ref] = id
+		}
+		return nil
+	})
+	return m, err
+}
+
+func keys[T any](m map[string]T) []string {
+	result := make([]string, 0, len(m))
+	for name := range m {
+		result = append(result, name)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func printRefs(r *repo, w io.Writer, prefix string) error {
+	refs, err := r.refs()
+	if err != nil {
+		return err
+	}
+	head, _, err := r.head()
+	if err != nil {
+		return err
+	}
+	for _, ref := range keys(refs) {
+		if !strings.HasPrefix(ref, prefix) {
+			continue
+		}
+		name := strings.TrimPrefix(ref, prefix)
+		switch prefix {
+		case "refs/heads/":
+			mark := "  "
+			if ref == head {
+				mark = "* "
+			}
+			fmt.Fprintln(w, mark+name)
+		case "refs/tags/":
+			fmt.Fprintln(w, name)
+		default:
+			fmt.Fprintln(w, refs[ref], ref)
+		}
+	}
+	return nil
+}

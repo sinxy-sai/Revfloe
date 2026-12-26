@@ -1,0 +1,675 @@
+package vcs
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+const version = "0.2.0-dev"
+
+var usage = map[string]string{
+	"serve":        "[--port number] [--allow-push]",
+	"restore":      "[--staged] [--worktree] [--source revision] <path...>",
+	"reset":        "[--soft | --mixed | --hard] [revision]",
+	"cherry-pick":  "<commit>",
+	"revert":       "<commit>",
+	"rebase":       "<upstream>",
+	"config":       "<user.name | user.email | core.autocrlf> [value]",
+	"init":         "[--git | --bare] [-b branch] [directory]",
+	"clone":        "[--git] [-b branch] <repository> [directory]",
+	"add":          "[-A] [-f] [path...]",
+	"rm":           "[-r] [--cached] [-f] <path...>",
+	"commit":       "-m <message>",
+	"status":       "[-s | --short | --porcelain]",
+	"diff":         "[--cached | --staged] [--name-only]",
+	"log":          "[--oneline] [-n count] [revision]",
+	"branch":       "[--show-current | -d name | name [start]]",
+	"switch":       "[-c name [start] | --detach revision | branch]",
+	"checkout":     "[-b name [start] | branch | revision directory]",
+	"merge":        "[--ff-only] [-m message] <revision> | --abort",
+	"tag":          "[-a] [-m message] [name [revision]]",
+	"remote":       "[-v | add name location | get-url name]",
+	"fetch":        "[remote]",
+	"push":         "[-u] [remote [branch]]",
+	"pull":         "[--ff-only] [remote [branch]]",
+	"ls-files":     "[-s | --stage]",
+	"hash-object":  "[-w] [-t type] <file>",
+	"cat-file":     "(-p | -t | -s | type) <object>",
+	"ls-tree":      "[-r] <tree-ish>",
+	"rev-parse":    "[--show-toplevel | --git-dir | --abbrev-ref HEAD | revision]",
+	"show-ref":     "",
+	"check-ignore": "<path...>",
+	"merge-base":   "<revision> <revision>",
+	"fsck":         "",
+	"show":         "[revision[:path]]",
+}
+
+func help(out io.Writer) {
+	fmt.Fprintln(out, "Revfloe", version, "— distributed version control")
+	fmt.Fprintln(out, "Usage: revfloe [-C directory] <command> [options]")
+	fmt.Fprintln(out, "\nStart       init  clone  remote  config")
+	fmt.Fprintln(out, "Work        add  rm  status  diff  commit  check-ignore")
+	fmt.Fprintln(out, "History     log  show  branch  switch  checkout  merge  tag")
+	fmt.Fprintln(out, "Edit        restore  reset  revert  cherry-pick  rebase")
+	fmt.Fprintln(out, "Sync        fetch  pull  push  serve")
+	fmt.Fprintln(out, "Inspect     ls-files  ls-tree  cat-file  hash-object  rev-parse  show-ref  merge-base  fsck")
+	fmt.Fprintln(out, "\nRun revfloe <command> --help for usage.")
+}
+
+type options map[string]string
+
+func (o options) has(k string) bool { _, ok := o[k]; return ok }
+func (o options) get(k, def string) string {
+	if o.has(k) {
+		return o[k]
+	}
+	return def
+}
+
+func parseOptions(cmd string, args []string) (options, []string, error) {
+	flags := map[string]string{
+		"serve":   "--port: --allow-push",
+		"restore": "--staged -S --worktree -W --source: -s:", "reset": "--soft --mixed --hard",
+		"init": "--git --bare -b: --initial-branch:", "clone": "--git -b: --branch:",
+		"add": "-A --all -f --force", "rm": "-r --cached -f --force", "commit": "-m: --message:",
+		"status": "-s --short --porcelain", "diff": "--cached --staged --name-only",
+		"log": "--oneline -n: --max-count:", "branch": "--show-current -d",
+		"switch": "-c --create --detach", "checkout": "-b --detach", "merge": "--ff-only --abort -m:",
+		"tag": "-a -m:", "remote": "-v --verbose", "push": "-u --set-upstream", "pull": "--ff-only",
+		"ls-files": "--stage -s", "hash-object": "-w -t:", "cat-file": "-t -s -p",
+		"ls-tree": "-r", "rev-parse": "--show-toplevel --git-dir --abbrev-ref --revfloe-type:",
+	}
+	allowed := map[string]bool{}
+	for _, name := range strings.Fields(flags[cmd]) {
+		allowed[strings.TrimSuffix(name, ":")] = strings.HasSuffix(name, ":")
+	}
+	argsOut := []string{}
+	opts := options{}
+	for i := 0; i < len(args); i++ {
+		token := args[i]
+		if token == "--" {
+			argsOut = append(argsOut, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(token, "-") || token == "-" {
+			argsOut = append(argsOut, token)
+			continue
+		}
+		flag, v, inline := strings.Cut(token, "=")
+		needs, ok := allowed[flag]
+		if !ok {
+			return nil, nil, fmt.Errorf("unknown option %s", flag)
+		}
+		if needs && !inline {
+			i++
+			if i >= len(args) {
+				return nil, nil, fmt.Errorf("missing argument for %s", flag)
+			}
+			v = args[i]
+		}
+		if !needs && inline {
+			return nil, nil, fmt.Errorf("unexpected value for %s", flag)
+		}
+		opts[flag] = v
+	}
+	return opts, argsOut, nil
+}
+
+func Run(args []string, out io.Writer) error {
+	if len(args) >= 2 && args[0] == "-C" {
+		previous, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		if err = os.Chdir(args[1]); err != nil {
+			return err
+		}
+		defer os.Chdir(previous)
+		args = args[2:]
+	}
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
+		help(out)
+		return nil
+	}
+	if args[0] == "--version" || args[0] == "version" {
+		fmt.Fprintln(out, "revfloe", version)
+		return nil
+	}
+	cmd := args[0]
+	syntax, ok := usage[cmd]
+	if !ok {
+		return fmt.Errorf("unknown command %q", cmd)
+	}
+	invalid := fmt.Errorf("usage: revfloe %s %s", cmd, syntax)
+	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
+		fmt.Fprintln(out, invalid)
+		return nil
+	}
+	opt, a, err := parseOptions(cmd, args[1:])
+	if err != nil {
+		return err
+	}
+	arg := func(i int, def string) string {
+		if i < len(a) {
+			return a[i]
+		}
+		return def
+	}
+	switch cmd {
+	case "init":
+		if len(a) > 1 || opt.has("--bare") && opt.has("--git") {
+			return invalid
+		}
+		r, err := initRepo(arg(0, "."), opt.get("-b", opt.get("--initial-branch", "master")), opt.has("--bare"), opt.has("--git"))
+		if err == nil {
+			fmt.Fprintln(out, "Initialized empty repository in", r.dir)
+		}
+		return err
+	case "clone":
+		if len(a) < 1 || len(a) > 2 {
+			return invalid
+		}
+		return cloneRepo(a[0], arg(1, ""), opt.get("-b", opt["--branch"]), opt.has("--git"), out)
+	case "hash-object":
+		if len(a) != 1 {
+			return invalid
+		}
+		data, err := os.ReadFile(a[0])
+		if err != nil {
+			return err
+		}
+		obj := object{opt.get("-t", "blob"), data}
+		switch obj.kind {
+		case "blob", "tree", "commit", "tag":
+		default:
+			return invalid
+		}
+		id := obj.id()
+		if opt.has("-w") {
+			r, err := openRepo(".", true)
+			if err != nil {
+				return err
+			}
+			id, err = r.put(obj)
+			if err != nil {
+				return err
+			}
+		}
+		fmt.Fprintln(out, id)
+		return nil
+	}
+	r, err := openRepo(".", true)
+	if err != nil {
+		return err
+	}
+	if r.bare {
+		switch cmd {
+		case "restore", "reset", "revert", "cherry-pick", "rebase", "add", "rm", "diff", "status", "switch", "checkout", "merge", "pull", "commit", "ls-files", "check-ignore":
+			return errors.New("a worktree is required")
+		}
+	}
+	ref, _, err := r.head()
+	if err != nil {
+		return err
+	}
+	active := strings.TrimPrefix(ref, "refs/heads/")
+	switch cmd {
+	case "serve":
+		if len(a) != 0 {
+			return invalid
+		}
+		return r.serve(opt.get("--port", "9418"), opt.has("--allow-push"), out)
+	case "config":
+		if len(a) < 1 || len(a) > 2 {
+			return invalid
+		}
+		switch a[0] {
+		case "user.name", "user.email", "core.autocrlf":
+		default:
+			return invalid
+		}
+		section, key, _ := strings.Cut(a[0], ".")
+		if len(a) == 1 {
+			v := r.setting(section, key)
+			if v == "" {
+				return fmt.Errorf("%s is not configured", a[0])
+			}
+			fmt.Fprintln(out, v)
+			return nil
+		}
+		if a[0] == "core.autocrlf" && a[1] != "true" && a[1] != "false" && a[1] != "input" {
+			return invalid
+		}
+		if strings.TrimSpace(a[1]) == "" || strings.ContainsAny(a[1], "\"<>#;\\") {
+			return invalid
+		}
+		return r.appendConfig(section, key, a[1])
+	case "restore":
+		if len(a) == 0 {
+			return invalid
+		}
+		staged := opt.has("--staged") || opt.has("-S")
+		return r.restore(a, opt.get("--source", opt["-s"]), staged, !staged || opt.has("--worktree") || opt.has("-W"))
+	case "reset":
+		if len(a) > 1 || len(opt) > 1 {
+			return invalid
+		}
+		return r.reset(arg(0, "HEAD"), opt.has("--soft"), opt.has("--hard"))
+	case "revert", "cherry-pick", "rebase":
+		if len(a) != 1 {
+			return invalid
+		}
+		return r.replay(cmd, a[0], out)
+	case "add":
+		if len(a) == 0 && (opt.has("-A") || opt.has("--all")) {
+			a = []string{r.root}
+		}
+		if len(a) == 0 {
+			return invalid
+		}
+		return r.add(a, opt.has("-f") || opt.has("--force"))
+	case "rm":
+		if len(a) == 0 {
+			return invalid
+		}
+		return r.remove(a, opt.has("--cached"), opt.has("-r"), opt.has("-f") || opt.has("--force"))
+	case "status":
+		if len(a) > 0 {
+			return invalid
+		}
+		return r.status(out, len(opt) > 0)
+	case "commit":
+		if len(a) != 0 {
+			return invalid
+		}
+		return r.commitIndex(opt.get("-m", opt["--message"]), out)
+	case "diff":
+		if len(a) > 0 {
+			return invalid
+		}
+		return r.diff(out, opt.has("--cached") || opt.has("--staged"), opt.has("--name-only"))
+	case "check-ignore":
+		cache := ignoreRules{}
+		for _, p := range a {
+			rel, err := r.relative(p)
+			if err != nil {
+				return err
+			}
+			if r.ignored(rel, cache) {
+				fmt.Fprintln(out, p)
+			}
+		}
+		return nil
+	case "branch":
+		if opt.has("--show-current") {
+			if ref != "HEAD" {
+				fmt.Fprintln(out, active)
+			}
+			return nil
+		}
+		if len(a) == 0 {
+			return printRefs(r, out, "refs/heads/")
+		}
+		if len(a) > 2 {
+			return invalid
+		}
+		return r.branch(a[0], arg(1, ""), opt.has("-d"))
+	case "switch", "checkout":
+		if len(a) < 1 || len(a) > 2 {
+			return invalid
+		}
+		create := opt.has("-c") || opt.has("--create") || opt.has("-b")
+		if cmd == "checkout" && len(a) == 2 && !create {
+			return r.export(a[0], a[1])
+		}
+		if !create && len(a) != 1 {
+			return invalid
+		}
+		return r.switchBranch(a[0], arg(1, ""), create, opt.has("--detach"))
+	case "merge":
+		if opt.has("--abort") {
+			if len(a) > 0 || len(opt) > 1 {
+				return invalid
+			}
+			return r.abortMerge()
+		}
+		if len(a) != 1 {
+			return invalid
+		}
+		id, err := r.resolve(a[0])
+		if err != nil {
+			return err
+		}
+		return r.merge(id, a[0], opt["-m"], opt.has("--ff-only"), out)
+	case "merge-base":
+		if len(a) != 2 {
+			return invalid
+		}
+		left, err := r.resolve(a[0])
+		if err != nil {
+			return err
+		}
+		right, err := r.resolve(a[1])
+		if err != nil {
+			return err
+		}
+		id, err := r.base(left, right)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			return errors.New("no common ancestor")
+		}
+		fmt.Fprintln(out, id)
+	case "remote":
+		if len(a) == 0 {
+			return r.remotes(out, len(opt) != 0)
+		}
+		if len(a) == 3 && a[0] == "add" {
+			return r.addRemote(a[1], a[2])
+		}
+		if len(a) == 2 && a[0] == "get-url" {
+			loc, err := r.location(a[1])
+			if err == nil {
+				fmt.Fprintln(out, loc)
+			}
+			return err
+		}
+		return invalid
+	case "fetch", "pull", "push":
+		if len(a) > 2 || cmd == "fetch" && len(a) > 1 {
+			return invalid
+		}
+		name := arg(0, r.config(branchSection(active), "remote"))
+		if name == "" {
+			name = "origin"
+		}
+		branch := arg(1, active)
+		if cmd == "push" {
+			return r.push(name, branch, opt.has("-u") || opt.has("--set-upstream"), out)
+		}
+		if _, err := r.fetch(name, out); err != nil {
+			return err
+		}
+		if cmd == "pull" {
+			if ref == "HEAD" {
+				return errors.New("pull requires an active branch")
+			}
+			tracking := "refs/remotes/" + name + "/" + branch
+			id, err := r.resolve(tracking)
+			if err != nil {
+				return err
+			}
+			return r.merge(id, tracking, "", opt.has("--ff-only"), out)
+		}
+	case "ls-files":
+		idx, err := r.readIndex()
+		if err != nil {
+			return err
+		}
+		for _, name := range keys(idx.entries) {
+			for _, e := range idx.entries[name] {
+				if len(opt) > 0 {
+					fmt.Fprintf(out, "%06o %s %d\t", e.mode, e.id, e.stage)
+				}
+				fmt.Fprintln(out, name)
+			}
+		}
+	case "show-ref":
+		return printRefs(r, out, "")
+	case "tag":
+		if len(a) == 0 {
+			return printRefs(r, out, "refs/tags/")
+		}
+		if len(a) > 2 {
+			return invalid
+		}
+		name := "refs/tags/" + a[0]
+		if err = validRef(name); err != nil {
+			return err
+		}
+		id, err := r.resolve(arg(1, "HEAD"))
+		if err != nil {
+			return err
+		}
+		if opt.has("-a") || opt.has("-m") {
+			obj, err := r.read(id)
+			if err != nil {
+				return err
+			}
+			who, err := r.signature("COMMITTER")
+			if err != nil {
+				return err
+			}
+			raw := fmt.Sprintf("object %s\ntype %s\ntag %s\ntagger %s\n\n%s\n", id, obj.kind, a[0], who, opt.get("-m", a[0]))
+			id, err = r.put(object{"tag", []byte(raw)})
+			if err != nil {
+				return err
+			}
+		}
+		return r.update(name, "", id)
+	case "rev-parse":
+		if opt.has("--git-dir") {
+			fmt.Fprintln(out, r.dir)
+			return nil
+		}
+		if opt.has("--show-toplevel") {
+			fmt.Fprintln(out, r.root)
+			return nil
+		}
+		if len(a) != 1 {
+			return invalid
+		}
+		if opt.has("--abbrev-ref") && a[0] == "HEAD" {
+			fmt.Fprintln(out, active)
+			return nil
+		}
+		id, err := r.resolve(a[0])
+		if err != nil {
+			return err
+		}
+		if kind := opt["--revfloe-type"]; kind != "" {
+			id, err = r.peel(id, kind)
+			if err != nil {
+				return err
+			}
+		}
+		fmt.Fprintln(out, id)
+	case "cat-file", "ls-tree", "log", "show":
+		if len(a) > 1 && cmd != "cat-file" || cmd == "cat-file" && (len(a) < 1 || len(a) > 2) {
+			return invalid
+		}
+		return r.inspect(cmd, a, opt, out)
+	case "fsck":
+		refs, err := r.refs()
+		if err != nil {
+			return err
+		}
+		_, tip, err := r.head()
+		if err != nil {
+			return err
+		}
+		var ids []string
+		if tip != "" {
+			ids = append(ids, tip)
+		}
+		for _, id := range refs {
+			ids = append(ids, id)
+		}
+		if !r.bare {
+			idx, err := r.readIndex()
+			if err != nil {
+				return err
+			}
+			for _, list := range idx.entries {
+				for _, e := range list {
+					if e.mode != 0160000 {
+						ids = append(ids, e.id)
+					}
+				}
+			}
+		}
+		verified, err := r.reachable(ids, nil)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Verified %d reachable objects\n", len(verified))
+	default:
+		return invalid
+	}
+	return nil
+}
+
+func (r *repo) export(rev, dest string) error {
+	id, err := r.resolve(rev)
+	if err != nil {
+		return err
+	}
+	files, err := r.files(id)
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(dest, 0755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dest)
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return errors.New("export directory is not empty")
+	}
+	root, err := canonical(dest)
+	if err != nil {
+		return err
+	}
+	for _, name := range keys(files) {
+		e := files[name]
+		if e.mode != 0100644 && e.mode != 0100755 {
+			return fmt.Errorf("unsupported file: %s", name)
+		}
+		o, err := r.read(e.id)
+		if err != nil {
+			return err
+		}
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err = os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			return err
+		}
+		if exists(p) {
+			return fmt.Errorf("duplicate file: %s", name)
+		}
+		if err = os.WriteFile(p, o.data, os.FileMode(e.mode&0777)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *repo) inspect(cmd string, args []string, opt options, out io.Writer) error {
+	name := "HEAD"
+	if len(args) > 0 {
+		name = args[len(args)-1]
+	}
+	name, filename, hasFile := strings.Cut(name, ":")
+	id, err := r.resolve(name)
+	if err != nil {
+		return err
+	}
+	if hasFile {
+		tree, err := r.files(id)
+		if err != nil {
+			return err
+		}
+		item, ok := tree[filename]
+		if !ok {
+			return fmt.Errorf("unknown path %s", filename)
+		}
+		id = item.id
+	}
+	if cmd == "log" {
+		id, err = r.peel(id, "commit")
+		if err != nil {
+			return err
+		}
+		count, err := strconv.Atoi(opt.get("-n", opt.get("--max-count", "-1")))
+		if err != nil {
+			return err
+		}
+		pending := []string{id}
+		seen := map[string]bool{}
+		for len(pending) > 0 && count != 0 {
+			id = pending[0]
+			pending = pending[1:]
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			count--
+			o, err := r.read(id)
+			if err != nil {
+				return err
+			}
+			c, err := decodeCommit(o)
+			if err != nil {
+				return err
+			}
+			if opt.has("--oneline") {
+				fmt.Fprintln(out, id[:7], strings.Split(c.message, "\n")[0])
+			} else {
+				fmt.Fprintf(out, "commit %s\n%s\n", id, o.data)
+			}
+			pending = append(pending, c.parents...)
+		}
+		return nil
+	}
+	if cmd == "ls-tree" {
+		id, err = r.peel(id, "tree")
+	} else if len(args) == 2 {
+		id, err = r.peel(id, args[0])
+	}
+	if err != nil {
+		return err
+	}
+	obj, err := r.read(id)
+	if err != nil {
+		return err
+	}
+	if opt.has("-t") {
+		fmt.Fprintln(out, obj.kind)
+		return nil
+	}
+	if opt.has("-s") {
+		fmt.Fprintln(out, len(obj.data))
+		return nil
+	}
+	if cmd == "ls-tree" || obj.kind == "tree" && opt.has("-p") {
+		var tree snapshot
+		if opt.has("-r") {
+			tree, err = r.files(id)
+		} else {
+			tree, err = decodeTree(obj.data)
+		}
+		if err != nil {
+			return err
+		}
+		for _, p := range treeOrder(tree) {
+			e := tree[p]
+			kind := "blob"
+			if e.mode == 040000 {
+				kind = "tree"
+			} else if e.mode == 0160000 {
+				kind = "commit"
+			}
+			fmt.Fprintf(out, "%06o %s %s\t%s\n", e.mode, kind, e.id, p)
+		}
+		return nil
+	}
+	_, err = out.Write(obj.data)
+	return err
+}

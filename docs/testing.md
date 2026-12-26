@@ -1,68 +1,25 @@
-# 测试说明
+# 测试方法
 
-测试位于 [`spec/revfloe_spec.py`](../spec/revfloe_spec.py)，使用 pytest 收集以 `it_` 开头的测试函数。
+在仓库根目录运行测试。为执行全部互操作用例，需让 PATH 中的 Git 可以执行 `git init -b`、`git upload-pack` 和 `git receive-pack`。缺少 Git 时，依赖 Git 的测试会跳过，使用 `-v` 查看详情。
 
-## 运行测试
-
-```bash
-python -m pytest
+```sh
+go test -count=1 -v ./...
+go test -cover ./internal/vcs
+go vet ./...
 ```
 
-项目测试配置位于 `pyproject.toml`：
+| 测试文件 | 主要验证项 |
+| --- | --- |
+| [vcs_test.go](../internal/vcs/vcs_test.go) | Git 树和索引对照、Windows 路径、工作区保护、冲突阶段、双副本同步、gc 后克隆 |
+| [undo_test.go](../internal/vcs/undo_test.go) | 路径恢复、重置失败回滚、撤销和重放、换行及配置、远端默认分支 |
+| [lines_test.go](../internal/vcs/lines_test.go) | 三方文本编辑及取消合并时保留无关文件 |
+| [transport_test.go](../internal/vcs/transport_test.go) | Git 作为 HTTP 服务端、无 Git 运行、损坏的对象、索引和差分 |
+| [server_test.go](../internal/vcs/server_test.go) | Git 作为客户端，访问 Revfloe 回环服务并测试拒绝写入 |
 
-```toml
-[tool.pytest.ini_options]
-testpaths = ["spec"]
-python_files = ["*_spec.py"]
-python_functions = ["it_*"]
+## 单独排查协议
+
+```sh
+go test ./internal/vcs -run 'TestSmartHTTP|TestRevfloeServer' -v -count=1
 ```
 
-## 测试结构
-
-每个测试通常分为三段：
-
-1. 数据：创建文件、仓库和配置。
-2. 执行：调用 Revfloe 或真实 Git。
-3. 期望：比较输出、退出码、对象字节和落盘文件。
-
-## 两种测试数据来源
-
-### 纯 Revfloe 仓库
-
-使用 Revfloe 完成 `init`、`add` 和 `commit`，再用真实 Git 读取生成结果。这类测试验证 Revfloe 写出的对象、Tree、Commit 和索引是否可被 Git 读取。
-
-### 真实 Git 仓库
-
-先用真实 Git 创建提交，再把 `.git` 改名为 `.revfloe`，让 Revfloe 读取 Git 写入的数据。这类测试验证索引、ignore 规则和提交对象的读取能力。
-
-## 确定性数据
-
-测试使用固定字节和固定身份，例如：
-
-```text
-hello\n
-Test User <test@example.com>
-```
-
-Blob、Tree 和空 Tree 的 SHA-1 常量在测试文件中显式保存，用于验证序列化算法。
-
-## `xfail` 的含义
-
-部分测试使用 `pytest.mark.xfail` 记录已知限制，例如：
-
-- 索引 trailer 缺失导致 `git fsck` 失败
-- 索引条目排序尚未保证
-- 首次提交前 `status` 的边界行为
-
-这些测试是可执行的改进清单；修复实现后应变成 XPASS，并重新评估是否移除 `xfail`。
-
-## 添加新测试
-
-新增命令或修复格式时，建议同时补充：
-
-- 正常路径
-- 空仓库和空文件边界
-- 不存在的对象或引用
-- 工作区、索引和 HEAD 的状态变化
-- 与真实 Git 的交叉验证
-- Windows 路径分隔符行为
+测试启动临时监听端口，不需要访问公网或配置 GitHub 凭据。测试仓库用独立临时目录和示例作者身份创建。通过验证时，可比较两端 `rev-parse HEAD` 的结果、检查工作区文件字节并运行 Git 严格校验。

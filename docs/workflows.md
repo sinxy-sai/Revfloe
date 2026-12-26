@@ -1,97 +1,54 @@
-# 常见工作流
+# 分支、撤销与多人协作
 
-## 创建并提交文件
+从[第一个仓库](getting-started.md)的 `main` 分支开始，先确认 `revfloe status --short` 没有输出。
 
-```bash
-revfloe init demo
-cd demo
-echo hello > hello.txt
-revfloe add hello.txt
-revfloe commit -m "add hello"
-revfloe status
+## 开发与合并
+
+```powershell
+revfloe switch -c topic
+Add-Content -Encoding ascii notes.txt "second"
+revfloe add notes.txt
+revfloe commit -m "Extend notes"
+revfloe switch main
+revfloe merge topic
+revfloe tag -a v0.1 -m "First draft"
 ```
 
-首次提交前运行 `status` 仍有[已知限制](limitations.md)。有了第一个提交之后，可以按下面的流程检查暂存前后的变化。
+如果两个分支都继续开发，合并会寻找共同祖先。文本冲突时检查 `revfloe status` 与 `revfloe ls-files -s`。手动整理文件后执行 `revfloe add notes.txt` 和 `revfloe commit -m "Resolve notes"`。放弃本次合并可用 `revfloe merge --abort`，它会丢弃合并所涉路径上的解决进度。
 
-```mermaid
-flowchart LR
-    Edit[编辑文件] --> Status1[revfloe status]
-    Status1 --> Add[revfloe add]
-    Add --> Status2[revfloe status]
-    Status2 --> Commit[revfloe commit]
-    Commit --> Clean[工作区干净]
+## 选择撤销方式
+
+| 目的 | 命令 | 影响 |
+| --- | --- | --- |
+| 撤销暂存 | `revfloe restore --staged notes.txt` | 工作区保留 |
+| 放弃未暂存编辑 | `revfloe restore notes.txt` | 磁盘文件被索引版本替换 |
+| 取出历史文件 | `revfloe restore --source HEAD~1 notes.txt` | 只更新该工作区路径 |
+| 回退本地提交并保留暂存 | `revfloe reset --soft HEAD~1` | 移动分支 |
+| 取消暂存并回退本地提交 | `revfloe reset --mixed HEAD~1` | 移动分支并重建索引 |
+| 撤销已发布的普通提交 | `revfloe revert 提交ID` | 新增反向提交 |
+
+**`reset --hard` 会覆盖已跟踪文件的未提交修改。** 在练习副本中试用。`ORIG_HEAD` 能定位最近一次移动前的提交，无法找回未提交的磁盘内容。`rebase` 会产生新的提交 ID，适合尚未发布的线性分支。发生内容冲突时，`rebase` 和 `cherry-pick` 直接退出并保留原分支。
+
+## 两个工作副本
+
+按[项目首页](../README.md)创建 `central.git`、`alice` 和 `bob`。在父目录执行以下命令。
+
+```powershell
+Add-Content -Encoding ascii alice/notes.txt "second draft"
+revfloe -C alice add notes.txt
+revfloe -C alice commit -m "Revise notes"
+revfloe -C alice push
+revfloe -C bob fetch origin
+revfloe -C bob log --oneline origin/main
+revfloe -C bob pull --ff-only
 ```
 
-![add 到 commit 的用户工作流](diagrams/add-commit-flow.svg)
+`fetch` 会更新 `origin/main`，保留当前分支和工作区。若两端已分叉，先确认本地修改已提交，再用 `revfloe merge origin/main` 解决分叉。推送只接受创建分支和快进更新。
 
-## 修改后再次提交
+## 本机 HTTP 实验
 
-```bash
-echo "hello v2" > hello.txt
-revfloe status
-revfloe add hello.txt
-revfloe commit -m "update hello"
-revfloe log
+```powershell
+revfloe -C central.git serve --port 9418
 ```
 
-第二个 Commit 会通过 `parent` 指向第一个 Commit。
-
-## 查看提交内容
-
-```bash
-revfloe rev-parse HEAD
-revfloe cat-file commit HEAD
-revfloe ls-tree HEAD
-revfloe ls-tree -r HEAD
-```
-
-## 导出一个版本
-
-```bash
-mkdir out
-revfloe checkout HEAD out
-```
-
-`checkout` 不会改变当前工作区，它把提交对应的 Tree 写入另一个空目录。
-
-## 创建标签
-
-```bash
-revfloe tag v1
-revfloe tag -a v1-annotated
-revfloe show-ref
-```
-
-## 删除文件并提交删除
-
-```bash
-revfloe rm hello.txt
-revfloe status
-revfloe commit -m "remove hello"
-```
-
-此时新的根 Tree 不再包含 `hello.txt`。
-
-## 使用忽略规则
-
-```bash
-echo "*.tmp" > .gitignore
-revfloe add .gitignore
-echo scratch > scratch.tmp
-revfloe check-ignore scratch.tmp
-revfloe status
-```
-
-当前实现要求 `.gitignore` 先进入索引，规则才会被 `check-ignore` 和 `status` 使用。
-
-## 与真实 Git 交叉检查
-
-Revfloe 生成的仓库可以交给真实 Git 读取：
-
-```bash
-git --git-dir=.revfloe ls-files
-git --git-dir=.revfloe log --oneline
-git --git-dir=.revfloe cat-file -p HEAD
-```
-
-真实 Git 创建的 `.git` 目录也可以改名为 `.revfloe`，再用 Revfloe 读取其中的对象和索引，适合做互操作实验。
+另开终端，执行 `git clone http://127.0.0.1:9418/repo.git client` 或 `revfloe clone http://127.0.0.1:9418/repo.git client`。服务只绑定回环地址，用 Ctrl+C 结束。需要推送时可为实验裸仓库添加 `--allow-push`。服务没有登录认证，允许写入后本机其他进程也能尝试推送，不适合直接对外提供托管。

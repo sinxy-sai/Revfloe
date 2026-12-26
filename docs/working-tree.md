@@ -1,79 +1,26 @@
 # 工作区状态与忽略规则
 
-`status` 比较三个状态来源：HEAD 中的 Tree、索引和磁盘上的工作区。
+![状态比较模型](diagrams/status-model.svg)
 
-```mermaid
-flowchart LR
-    HEAD[HEAD Tree] --> Compare1[比较 HEAD 与索引]
-    Index[索引] --> Compare1
-    Index --> Compare2[比较索引与工作区]
-    Worktree[工作区] --> Compare2
-    Compare1 --> Staged[已暂存变化]
-    Compare2 --> Unstaged[未暂存变化]
-    Worktree --> Untracked[未跟踪文件]
-    Ignore[ignore 规则] --> Untracked
-```
+`revfloe status --short` 每行前两列表示两个比较结果。第一列比较 HEAD 与索引，第二列比较索引与工作区。
 
-![工作区状态模型](diagrams/status-model.svg)
+| 输出 | 含义 |
+| --- | --- |
+| `A  file` | 新文件已暂存 |
+| ` M file` | 工作区有未暂存的修改 |
+| `MM file` | 文件已暂存，随后又修改 |
+| `D  file` | 删除已暂存 |
+| `?? file` | 未跟踪文件 |
+| `UU file` | 存在尚未解决的合并冲突 |
 
-## 已暂存变化
+## 忽略规则
 
-HEAD 与索引的比较产生：
+规则来自元数据目录的 `info/exclude` 和各级工作目录下的 `.gitignore`。支持常见通配符、目录尾斜杠、根路径和 `!` 反选。递归双星、转义和全局排除规则与 Git 仍有差异。用 `revfloe check-ignore 文件路径` 检查单个路径。
 
-- `added`：索引有，HEAD 没有
-- `modified`：两者都有，但 Blob SHA-1 不同
-- `deleted`：HEAD 有，索引没有
+扫描跳过 `.revfloe`、`.git` 和嵌套仓库。已跟踪文件即使命中规则，也会继续参与状态比较。
 
-## 未暂存变化
+## Windows 路径与换行
 
-索引与工作区的比较产生：
+程序解析现有路径的实际拼写及短路径别名。Windows 下比较时按大小写折叠，写入索引时保留文件名并使用正斜杠。检出前拒绝路径冲突和不安全的父目录。
 
-- `modified`：工作区内容的 Blob SHA-1 与索引不同
-- `deleted`：索引有对应条目，但文件已不存在
-
-实现先比较文件时间和大小等元数据；发现元数据变化后再计算 Blob SHA-1，因此只触碰 mtime 但不改变内容不会被报告为修改。
-
-## 未跟踪文件
-
-工作区中存在、索引中不存在、且没有被 ignore 规则匹配的文件会显示为未跟踪文件。
-
-扫描工作区时会跳过仓库根目录中的 `.revfloe` 和旧版 `.minigit`。
-
-## `.gitignore`
-
-当前实现会读取：
-
-- `.revfloe/info/exclude`
-- 用户级 `git/ignore`
-- 已经进入索引的 `.gitignore` 文件
-
-规则支持：
-
-- `#` 注释
-- `!pattern` 否定规则
-- `\pattern` 转义首字符
-- 通配符匹配
-- 根目录和子目录范围规则
-
-```bash
-revfloe add .gitignore
-revfloe check-ignore build/output.o
-```
-
-注意：当前实现的 `.gitignore` 读取语义与完整 Git 不完全相同。尤其是工作区中的 `.gitignore` 必须先进入索引后才会参与规则计算。
-
-## `status` 的输出区域
-
-```text
-On branch master.
-Changes to be committed:
-...
-
-Changes not staged for commit:
-...
-
-Untracked files:
-...
-```
-
-首次提交前运行 `status` 仍有教程实现遗留的边界限制，详见[已知限制](limitations.md)。
+`core.autocrlf=input` 或 `true` 可在读取工作区文本时把 CRLF 归一为 LF。遇到含 NUL 的内容或已按 CRLF 保存的对象会保留原始字节。Windows 普通 Git 仓库未显式配置时，程序也会核对换行转换后是否恰好匹配已知的 LF 对象。检出使用对象内容，尚未实现 Git 的完整双向换行和逐文件属性规则。

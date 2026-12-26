@@ -1,97 +1,20 @@
 # 引用与修订表达式
 
-引用是给对象 SHA-1 起的稳定名称。Revfloe 当前支持 HEAD、分支、标签和短对象哈希的解析。
+`HEAD` 的常见内容为 `ref: refs/heads/main`。当前分支文件再指向一个提交。分离时 `HEAD` 直接保存提交 ID。程序同时读取松散引用和 `packed-refs`，同名的松散引用优先。
 
-```mermaid
-flowchart TD
-    Name[HEAD / master / v1 / 短 SHA-1]
-    Name --> Resolve[object_resolve]
-    Resolve --> Head[HEAD]
-    Resolve --> Branch[refs/heads/<name>]
-    Resolve --> Tag[refs/tags/<name>]
-    Resolve --> Remote[refs/remotes/<name>]
-    Resolve --> ObjectDir[objects/<prefix>/<rest>]
-    Head --> Commit[对象 SHA-1]
-    Branch --> Commit
-    Tag --> Commit
-    Remote --> Commit
-    ObjectDir --> Commit
-```
+| 表达式 | 含义 |
+| --- | --- |
+| `HEAD`、`main`、`origin/main` | 当前提交、本地分支、远端跟踪分支 |
+| `refs/heads/main`、`refs/tags/v1` | 明确指定引用空间 |
+| `HEAD~2` | 沿第一父提交回溯两次 |
+| `HEAD^2` | 当前合并提交的第二个父提交 |
+| `ORIG_HEAD` | 最近一次重置或变基保存的历史位置 |
+| `HEAD:docs/intro.md` | 供 `show`、`cat-file` 查询提交中的文件 |
 
-![修订表达式解析](diagrams/revision-resolution.svg)
+`revfloe rev-parse` 也能解析完整 ID 或至少四位的唯一十六进制前缀。匹配不唯一时应提供更多字符。同名标签和分支建议使用完整引用路径。
 
-## HEAD
+## 更新约束
 
-默认的 `HEAD` 内容是：
+创建分支要求对应引用尚不存在。提交和快进会在锁内核对旧 ID。`branch -d` 只删除当前历史已包含的其他松散分支。
 
-```text
-ref: refs/heads/master
-```
-
-`ref_resolve` 会递归跟随 `ref:`，最终得到引用指向的 SHA-1。
-
-## 分支
-
-当前默认分支是 `master`。提交时，如果 HEAD 指向一个活动分支，Revfloe 会更新：
-
-```text
-.revfloe/refs/heads/master
-```
-
-当前命令集没有独立的 `branch` 命令，分支引用可以通过文件和 `show-ref` 观察。
-
-## 标签
-
-创建轻量标签：
-
-```bash
-revfloe tag v1
-```
-
-创建附注标签：
-
-```bash
-revfloe tag -a v2
-```
-
-列出标签：
-
-```bash
-revfloe tag
-```
-
-## `show-ref`
-
-```bash
-revfloe show-ref
-```
-
-它递归列出 `refs/` 下的引用，输出格式为：
-
-```text
-<sha> refs/heads/master
-<sha> refs/tags/v1
-```
-
-## `rev-parse`
-
-```bash
-revfloe rev-parse HEAD
-revfloe rev-parse master
-revfloe rev-parse v1
-revfloe rev-parse --revfloe-type tree HEAD
-```
-
-名称解析顺序包括：
-
-1. `HEAD`
-2. 完整或短对象哈希
-3. 标签
-4. 本地分支
-5. 远程分支
-
-解析时可以要求对象类型。Commit 在要求 Tree 时会跟随其 `tree` 字段；Tag 在要求其他类型时会跟随其 `object` 字段。
-
-## 当前修订表达式范围
-
-Revfloe 当前实现支持 `HEAD`、完整或短对象哈希、标签名、分支名和远程分支名，并支持在要求对象类型时跟随 Tag 到目标对象、跟随 Commit 到其 Tree。它不是完整的 Git revision parser；`HEAD~1`、复杂范围表达式、路径选择器和提交范围运算不属于当前实现。
+`tag v1` 创建轻量标签，`tag -a v1 -m "Release"` 创建附注对象和引用。`fetch` 也会获取远端新增标签，不会覆盖同名本地标签。当前 `push` 只推送分支。

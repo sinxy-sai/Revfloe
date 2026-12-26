@@ -1,98 +1,37 @@
-# `.revfloe` 仓库目录结构
+# 仓库目录
 
-Revfloe 新建仓库时使用 `.revfloe/`。如果已有旧版 `.minigit/`，Revfloe 会直接在原目录中读写。两者同时存在时优先使用 `.revfloe/`，不会合并或迁移数据。
-
-新仓库的目录结构如下。
+`init` 以 `.revfloe` 作为元数据目录，`init --git` 使用 `.git`。`init --bare` 直接把目标目录当作元数据根，不创建工作区。`revfloe rev-parse --git-dir` 返回程序实际使用的路径。
 
 ```text
-.revfloe/
-├── HEAD
-├── config
-├── description
-├── branches/
-├── objects/
-└── refs/
-    ├── heads/
-    └── tags/
+project/
+├── .revfloe/
+│   ├── HEAD
+│   ├── config
+│   ├── index
+│   ├── objects/
+│   │   ├── 01/...
+│   │   ├── info/
+│   │   └── pack/
+│   ├── info/exclude
+│   ├── refs/
+│   │   ├── heads/main
+│   │   ├── tags/
+│   │   └── remotes/origin/main
+│   └── packed-refs
+└── notes.txt
 ```
 
-```mermaid
-flowchart TD
-    Repo[.revfloe]
-    Repo --> Head[HEAD]
-    Repo --> Config[config]
-    Repo --> Index[index]
-    Repo --> Objects[objects/]
-    Repo --> Refs[refs/]
-    Repo --> Branches[branches/]
-    Refs --> Heads[heads/]
-    Refs --> Tags[tags/]
-```
+上图展示可能出现的路径。刚初始化时尚无提交和分支文件，索引在写入暂存区时创建。`packed-refs` 和 `objects/pack` 下的文件可以由 Git 生成。
 
-![.revfloe 仓库目录结构](diagrams/repository-layout.svg)
+## 操作状态
 
-## `HEAD`
+| 文件 | 用途 |
+| --- | --- |
+| `HEAD` | 当前分支名或分离提交 |
+| `FETCH_HEAD` | 获取时写入的引用更新 |
+| `ORIG_HEAD` | 重置或变基前的提交 |
+| `MERGE_HEAD`、`MERGE_MSG` | 冲突合并中的另一端提交和默认消息 |
+| `REVFLOE_MERGE` | 取消合并时核对原始 HEAD 和受影响的路径 |
+| `index.lock`、`refs/heads/main.lock` | 写入过程中的独占临时文件 |
 
-新仓库默认包含：
-
-```text
-ref: refs/heads/master
-```
-
-它表示当前活动分支。`ref_resolve` 会继续读取 `refs/heads/master`，直到得到一个对象 SHA-1。
-
-首次初始化后，分支引用文件可能还不存在，因为仓库尚未有提交。
-
-## `config`
-
-当前配置保存仓库格式信息：
-
-```ini
-[core]
-repositoryformatversion = 0
-filemode = false
-bare = false
-```
-
-Revfloe 只接受 `repositoryformatversion = 0`。
-
-## `objects/`
-
-对象路径使用 SHA-1 的前两个字符作为目录名，剩余字符作为文件名：
-
-```text
-.revfloe/objects/ce/013625030ba8dba906f756967f9e9ca394464a
-```
-
-对象文件是 zlib 压缩数据。
-
-## `index`
-
-索引在第一次 `add` 前可能不存在。Revfloe 使用 Git DirCache v2 的基本布局读取和写入索引。
-
-索引包含：
-
-- `DIRC` 魔数
-- 版本号
-- 条目数量
-- 每个文件的时间、设备、权限、大小、Blob SHA-1 和路径
-
-当前实现没有写入完整的标准索引 trailer，详见[已知限制](limitations.md)。
-
-## `refs/heads/`
-
-保存本地分支引用，例如：
-
-```text
-.revfloe/refs/heads/master
-```
-
-文件内容通常是一个提交 SHA-1。
-
-## `refs/tags/`
-
-保存标签引用。轻量标签直接指向目标对象；附注标签指向一个 Tag 对象，再由 Tag 对象的 `object` 字段指向提交。
-
-## `branches/`
-
-目录会在初始化时创建，但当前命令集主要使用 `refs/heads/` 管理分支。
+工作区发现会从当前目录向上查找。不要在已有仓库中重复初始化另一套元数据。遇到持锁错误时先检查是否仍有进程写入，不要直接删除活动锁。

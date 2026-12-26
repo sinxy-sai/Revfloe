@@ -1,89 +1,26 @@
 # 核心概念
 
-Revfloe 的实现围绕四个区域展开：工作区、索引、对象库和引用。
+一次提交由工作区、索引、对象库和引用共同完成。
 
-```mermaid
-flowchart LR
-    W[工作区] -->|revfloe add| I[索引 / 暂存区]
-    I -->|revfloe commit| O[对象库]
-    O --> C[Commit]
-    C --> T[Tree]
-    T --> B[Blob]
-    H[HEAD / 引用] --> C
-```
+![工作区、索引和对象库](diagrams/system-overview.svg)
 
-![Revfloe 核心对象与区域](diagrams/system-overview.svg)
+| 区域 | 保存的内容 | 常用命令 |
+| --- | --- | --- |
+| 工作区 | 磁盘上正在编辑的文件 | `status`、`diff`、`restore` |
+| 索引 | 计划写入下一次提交的路径、模式和对象 ID | `add`、`rm`、`ls-files -s` |
+| 对象库 | 文件内容、树、提交和附注标签 | `hash-object`、`cat-file`、`ls-tree` |
+| 引用 | 当前分支、本地分支、标签及远端跟踪名称 | `branch`、`tag`、`show-ref` |
 
-## 工作区
+例如将 `notes.txt` 写成第一版后执行 `revfloe add notes.txt`，再把内容改为第二版。这时 `revfloe diff --cached` 展示第一次暂存的内容，`revfloe diff` 展示第二次编辑。立即提交只会记录第一版。第二版仍保留在工作区。
 
-工作区是用户实际编辑的文件目录。Revfloe 会扫描工作区，用文件的元数据和内容判断文件是否被修改、删除或尚未跟踪。
+## 提交图
 
-## 索引
+![提交与父提交](diagrams/commit-graph.svg)
 
-索引位于 `.revfloe/index`，也叫暂存区。它记录下一次提交要包含的路径、文件元数据和 Blob SHA-1。
+每个提交指向一个根树，并通过零个或多个 `parent` 字段连接到历史。首个提交没有父提交，普通提交通常有一个，合并提交可以有两个。分支记录某个提交的 ID，创建分支无需复制文件。
 
-工作区的修改不会自动成为提交内容，必须先通过 `revfloe add` 更新索引。
+`HEAD` 通常指向当前分支。切换到分离状态后，它直接保存一个提交 ID。提交时引用向前移动，旧提交仍可通过父链访问。
 
-## 对象库
+## 独立副本
 
-对象库位于 `.revfloe/objects/`。文件内容、目录结构、提交信息和附注标签都会被编码为对象，并按 SHA-1 存储。
-
-对象是不可变的：内容相同就得到相同 SHA-1，内容变化就产生新的对象。
-
-## 引用
-
-引用是指向对象的可读名称，例如：
-
-```text
-HEAD                  -> refs/heads/master
-refs/heads/master     -> commit SHA-1
-refs/tags/v1          -> commit 或 tag SHA-1
-```
-
-引用文件本身很小，但它们让用户不必记住完整的对象哈希。
-
-## 提交
-
-Commit 对象保存一次版本快照的入口和历史关系：
-
-- `tree`：这次提交的根目录树
-- `parent`：父提交，可重复出现
-- `author`：作者和时间
-- `committer`：创建提交的身份和时间
-- 提交消息
-
-提交只保存目录树的 SHA-1，不直接复制所有文件内容。
-
-## 从文件到提交
-
-一次普通提交可以抽象为：
-
-```text
-文件内容
-  ↓ hash-object
-Blob
-  ↓ add 写入索引
-索引条目
-  ↓ tree_from_index
-Tree（可能包含子 Tree）
-  ↓ commit_create
-Commit
-  ↓ 更新活动引用
-refs/heads/master
-```
-
-## SHA-1 内容寻址
-
-Revfloe 对对象计算的哈希输入不是裸文件内容，而是：
-
-```text
-<类型> <内容长度>\0<内容>
-```
-
-例如 Blob 的形式是：
-
-```text
-blob 6\0hello\n
-```
-
-随后结果会使用 zlib 压缩并保存到 `.revfloe/objects/` 下的两级路径中。
+克隆完成后，每个副本都拥有本地对象和引用。可在离线时提交。重新联网后用 `fetch` 获取对方的历史，用 `merge` 组织分叉，用 `push` 发布结果。`origin/main` 记录本地最近一次看到的远端状态，对方仍可能继续提交。

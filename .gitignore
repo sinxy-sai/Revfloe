@@ -10,3 +10,10 @@ docs/diagrams/*.mmd
 docs/diagrams/*.puml
 docs/diagrams/*.dot
 tools/
+
+/bin/
+/revfloe
+/revfloe.exe
+*.test
+*.test.exe
+/coverage.out

@@ -1,76 +1,37 @@
 # 安装与第一个仓库
 
-## 环境要求
+在源码目录中安装 Go 1.23 或更高版本，执行 `go install ./cmd/revfloe`。将 `go env GOBIN` 指向的目录加入 PATH。如果它是空值，使用 `go env GOPATH` 输出路径下的 `bin`。在 Windows 可以用 `Get-Command revfloe -All` 检查实际生效的可执行文件。
 
-- Python 3.10 或更高版本
-- 无第三方运行时依赖
-- 如果需要运行测试，需要安装 `pytest`
-- 如果需要进行互操作测试，需要系统中有 `git`
+仅在源码目录运行时可以使用 `go run ./cmd/revfloe --help`。正式使用时推荐构建或安装，以便在任意工作目录执行。
 
-## 安装
+## 创建仓库并首次提交
 
-在项目根目录执行可编辑安装：
+在新的练习目录中运行以下 PowerShell 命令。
 
-```bash
-python -m pip install --editable .
+```powershell
+revfloe init --git -b main demo
+Set-Location demo
+revfloe config user.name "Example User"
+revfloe config user.email "user@example.org"
+Set-Content -Encoding ascii notes.txt "first"
+revfloe status --short
+revfloe add notes.txt
+revfloe diff --cached
+revfloe commit -m "Start notes"
+revfloe log --oneline
+revfloe show HEAD:notes.txt
 ```
 
-安装后可以检查命令是否可用：
+用自己的姓名和邮箱替换示例。`config` 写入当前仓库，提交也会读取常用 Git 用户配置及 `GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL`、`GIT_COMMITTER_NAME`、`GIT_COMMITTER_EMAIL`。环境变量优先。
 
-```bash
-revfloe --help
+默认的 `revfloe init` 使用 `.revfloe`，加 `--git` 使用 `.git`。未指定 `-b` 时初始分支名为 `master`。如果已有仓库，直接在其中执行命令，无需重复初始化。
+
+## 核对内容
+
+```sh
+revfloe rev-parse HEAD
+git rev-parse HEAD
+git fsck --strict
 ```
 
-开发时也可以直接运行源码入口：
-
-```bash
-python ./src/revfloe init ./demo
-```
-
-## 创建第一个仓库
-
-```bash
-revfloe init ./demo
-cd demo
-```
-
-初始化后会创建 `.revfloe` 目录。它保存对象库、索引、HEAD 和引用。已有 `.minigit` 的旧仓库可以直接使用 `revfloe` 命令，无需再执行 `init`。
-
-## 创建第一个提交
-
-提交前，请确认 Git 用户配置中已有 `user.name` 和 `user.email`。
-
-```bash
-echo hello > hello.txt
-revfloe add hello.txt
-revfloe commit -m "first commit"
-revfloe status
-revfloe log
-```
-
-提交前的 `add` 会把文件内容写成 Blob 对象，并把文件路径和 Blob 的 SHA-1 写入索引。`commit` 再根据索引生成 Tree 和 Commit 对象。
-
-## 查看结果
-
-```bash
-revfloe ls-files
-revfloe show-ref
-revfloe ls-tree HEAD
-revfloe cat-file commit HEAD
-```
-
-`log` 输出 Graphviz DOT 格式的提交图；`ls-tree` 查看提交对应的目录树；`cat-file` 查看对象内容。
-
-## 从子目录运行
-
-Revfloe 会从当前目录逐级向上查找 `.revfloe` 或旧版 `.minigit`。因此可以在仓库的子目录中执行命令。
-
-```bash
-mkdir sub
-cd sub
-revfloe ls-files
-```
-
-## 退出仓库
-
-如果当前目录和所有父目录都没有这两个目录，需要仓库的命令会失败并报告 `No Revfloe repository found.`。
+以上示例使用 `--git`，两个程序应报告相同的提交 ID。默认目录对应的 Git 参数见[兼容性](compatibility.md)。下一步可尝试[分支与远端](workflows.md)。
