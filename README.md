@@ -15,7 +15,7 @@
 
 Revfloe 可以直接打开普通的 Git SHA-1 仓库。在本地创建分支、提交和合并，联网后可通过 SSH 或 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和 Git 协议均由 Go 实现。SSH 使用系统 OpenSSH，HTTPS 可使用已有的 Git 凭据助手。
 
-**0.9.0-dev** 新增[子模块、Git LFS、部分克隆、稀疏检出和多工作树](docs/projects.md)。可以储藏修改、定位回归、追踪代码来源，也可导出归档或用 Git bundle 离线协作。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
+**0.10.0-dev** 增加了[历史查询、按块暂存和补丁交换](docs/history-patches.md)。可以用 `rebase --rebase-merges` 保留分支拓扑，也可以暂停、继续或中止一组提交的挑选和撤销。项目仍在开发中，重要仓库建议先在副本中验证。
 
 ## 安装
 
@@ -83,6 +83,20 @@ revfloe -C recent remote prune --dry-run origin
 
 需要完整历史时，在仍为浅仓库的副本中运行 `revfloe -C recent fetch --unshallow`。预演清理只列出本地已过期的跟踪引用。参阅[远端、refspec 和浅仓库](docs/remotes.md)。
 
+## 审查并拆分一次修改
+
+先查看最近的分支合并和指定文件的历史，再挑选这次要提交的改动。
+
+```sh
+revfloe log --graph --oneline --decorate --all -n 20
+revfloe log --follow -- README.md
+revfloe diff --stat
+revfloe add -p -- README.md
+revfloe diff --cached
+```
+
+在提示中输入 `y` 暂存当前块，`n` 跳过，`s` 拆分，`q` 结束。若选多了，运行 `revfloe restore --staged -p -- README.md` 逐块撤回暂存，工作区文件保持不变。
+
 ## 检查跨平台差异
 
 在本仓库根目录运行以下命令，查看索引版本和文件级规则。
@@ -112,13 +126,14 @@ revfloe gc --dry-run
 | 重置或变基已经完成，想找回旧提交 | `revfloe reflog` | 核对提交 ID 后创建保护分支 |
 | 程序报告有未完成的事务 | `revfloe recover --status` | `revfloe recover` 回滚，或 `revfloe recover --continue` 完成操作 |
 | 合并出现冲突 | `revfloe ls-files -u` | 解决并暂存后运行 `revfloe merge --continue`，或用 `revfloe merge --abort` 放弃 |
+| 挑选、撤销或导入补丁暂停 | `revfloe status` | 解决并暂存后，对原命令使用 `--continue`、`--skip` 或 `--abort` |
 | 变基在某个提交上发生冲突 | `revfloe rebase --show-current-patch` | 解决并暂存后运行 `revfloe rebase --continue`，或用 `revfloe rebase --abort` 回到原分支 |
 
 恢复会先检查备份和目标文件。如果同一路径在中断后又被编辑，操作会停止。先保留新内容，按照[恢复指南](docs/recovery.md)排查。不要删除事务目录或来源不明的锁文件。
 
 ## 协作与兼容范围
 
-- 本地支持分支、标签、差异、重命名检测、[三方合并和交互式线性变基](docs/merge-rebase.md)、挑选提交和撤销。
+- 本地支持分支、标签、重命名与复制检测、[多分支合并、交互式变基和冲突解决复用](docs/merge-rebase.md)。[项目与大仓库](docs/projects.md)介绍子模块、Git LFS、部分克隆、稀疏检出和多工作树。
 - `clone`、`fetch`、`pull` 和 `push` 可通过本地路径、`file://`、SSH 和 [Git Smart HTTP](docs/network.md) 使用。另支持只读 `git://`。`serve` 默认仅在本机提供只读服务，可选 TLS 和令牌认证。
 - 当前支持 SHA-1 仓库、松散对象和 Git 打包对象。Git 的拆分索引和稀疏索引在 Revfloe 首次改写时会展开为[独立索引](docs/index-and-staging.md)。LFS 通过内置处理器工作。SHA-256 仓库和任意外部属性过滤器尚未支持。
 

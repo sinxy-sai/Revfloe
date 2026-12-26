@@ -28,10 +28,11 @@ type entry struct {
 }
 type snapshot map[string]entry
 type commit struct {
-	tree    string
-	parents []string
-	message string
-	author  string
+	tree      string
+	parents   []string
+	message   string
+	author    string
+	committer string
 }
 
 const maxObject = 512 << 20
@@ -228,7 +229,7 @@ func (r *repo) resolve(name string) (string, error) {
 	if name == "@" {
 		name = "HEAD"
 	}
-	if name == "ORIG_HEAD" || name == "MERGE_HEAD" || name == "REBASE_HEAD" {
+	if name == "CHERRY_PICK_HEAD" || name == "REVERT_HEAD" || name == "ORIG_HEAD" || name == "MERGE_HEAD" || name == "REBASE_HEAD" {
 		b, err := os.ReadFile(r.file(name))
 		if err != nil {
 			return "", err
@@ -370,6 +371,8 @@ func decodeCommit(o object) (commit, error) {
 			c.tree = v
 		case "author":
 			c.author = v
+		case "committer":
+			c.committer = v
 		case "parent":
 			if !validOID(v) {
 				return c, errors.New("bad parent")

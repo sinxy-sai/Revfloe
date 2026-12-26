@@ -248,7 +248,8 @@ func TestReviewOneResolution(t *testing.T) {
 	reject(t, d, "merge", "topic")
 	save(t, d, "other", "local change\n")
 	patch := runAt(t, d, "diff", "--theirs", "--", "f")
-	if !strings.Contains(patch, "-topic") || strings.Contains(patch, "other") {
+	// A minimal diff keeps the selected stage as context between markers.
+	if !strings.Contains(patch, "\n topic\n") || !strings.Contains(patch, "\n+main\n") || strings.Contains(patch, "other") {
 		t.Fatal(patch)
 	}
 	equal(t, runAt(t, d, "diff", "--name-only", "--", "other"), "other")

@@ -29,10 +29,13 @@ func (r *repo) planRebase(args []string, opt options) (*rebaseState, error) {
 	if opt.has("--autosquash") && !interactive {
 		return nil, errors.New("--autosquash requires interactive rebase")
 	}
+	if mode := opt["--rebase-merges"]; mode != "" && mode != "no-rebase-cousins" && mode != "rebase-cousins" {
+		return nil, errors.New("invalid --rebase-merges mode")
+	}
 	if opt.has("--root") && len(args) != 0 || !opt.has("--root") && len(args) != 1 {
 		return nil, errors.New("specify one upstream or --root")
 	}
-	var onto, base string
+	var onto, base, upstream string
 	if !opt.has("--root") {
 		onto, err = r.commitID(args[0])
 		if err != nil {
@@ -45,7 +48,8 @@ func (r *repo) planRebase(args []string, opt options) (*rebaseState, error) {
 		if base == "" {
 			return nil, errors.New("unrelated histories")
 		}
-		if base == onto && !interactive && !opt.has("--onto") {
+		upstream = onto
+		if base == onto && !interactive && !opt.has("--onto") && !opt.has("--exec") && !opt.has("-f") && !opt.has("--force-rebase") && !opt.has("-r") && !opt.has("--rebase-merges") {
 			return nil, nil
 		}
 	}
@@ -59,21 +63,36 @@ func (r *repo) planRebase(args []string, opt options) (*rebaseState, error) {
 		return nil, err
 	}
 	s := &rebaseState{Version: 1, Ref: ref, Original: tip, Onto: onto, Head: onto, Strategy: opt.get("-X", opt["--strategy-option"])}
-	for id := tip; id != base; {
-		if r.shallow[id] {
+	s.Preserve = opt.has("-r") || opt.has("--rebase-merges")
+	s.Empty = opt.get("--empty", "drop")
+	if opt.has("--keep-empty") {
+		s.Empty = "keep"
+	}
+	switch s.Empty {
+	case "keep", "drop", "stop", "ask":
+	default:
+		return nil, errors.New("expected --empty=keep, drop or stop")
+	}
+	if s.Preserve {
+		s.Rewritten = map[string]string{}
+	}
+	rangeArgs := []string{tip}
+	if upstream != "" {
+		rangeArgs = append(rangeArgs, "^"+upstream)
+	}
+	list, e := r.walkHistory(rangeArgs, options{"--reverse": ""})
+	if e != nil {
+		return nil, e
+	}
+	for _, v := range list {
+		if r.shallow[v.id] {
 			return nil, errors.New("deepen history before replaying a shallow boundary")
 		}
-		c, err := r.getCommit(id)
-		if err != nil {
-			return nil, err
+		if len(v.c.parents) > 1 && !s.Preserve {
+			continue
 		}
-		if len(c.parents) > 1 {
-			return nil, errors.New("rebase requires a linear commit range")
-		}
-		s.Todo = append(s.Todo, replayStep{"pick", id})
-		id = firstParent(c)
+		s.Todo = append(s.Todo, replayStep{"pick", v.id})
 	}
-	slices.Reverse(s.Todo)
 	if interactive && len(s.Todo) > 0 {
 		if opt.has("--autosquash") || gitTrue(r.setting("rebase", "autosquash")) && !opt.has("--no-autosquash") {
 			s.Todo, err = r.autosquash(s.Todo)
@@ -86,9 +105,42 @@ func (r *repo) planRebase(args []string, opt options) (*rebaseState, error) {
 			return nil, err
 		}
 	}
+	if err = s.checkPlan(); err != nil {
+		return nil, err
+	}
+	if opt.has("--exec") {
+		commands := strings.Split(opt["--exec"], "\n")
+		steps := s.Todo
+		s.Todo = nil
+		for i, step := range steps {
+			s.Todo = append(s.Todo, step)
+			if step.Action == "label" || step.Action == "reset" || step.Action == "drop" || step.Action == "break" || step.Action == "exec" || i+1 < len(steps) && foldStep(steps[i+1].Action) {
+				continue
+			}
+			for _, line := range commands {
+				if strings.TrimSpace(line) == "" || strings.ContainsAny(line, "\r\x00") {
+					return nil, errors.New("invalid exec command")
+				}
+				s.Todo = append(s.Todo, replayStep{"exec", line})
+			}
+		}
+	}
 	return s, nil
 }
 
+func (s *rebaseState) checkPlan() error {
+	for _, step := range s.Todo {
+		if step.Action == "label" || step.Action == "reset" || mergeStep(step.Action) {
+			if !s.Preserve {
+				return errors.New("label, reset and merge require --rebase-merges")
+			}
+			if s.Labels == nil {
+				s.Labels = map[string]string{"onto": s.Onto}
+			}
+		}
+	}
+	return nil
+}
 func firstParent(c commit) string {
 	if len(c.parents) == 0 {
 		return ""
@@ -139,6 +191,9 @@ func (r *repo) rebase(args []string, opt options, w io.Writer) error {
 		if !exists(r.file(replayFile)) {
 			return errors.New("no Revfloe rebase in progress")
 		}
+		if err := r.setMeta("MERGE_RR", nil); err != nil {
+			return err
+		}
 		return r.saveRebase(nil)
 	}
 	s, err := r.resumeState()
@@ -156,9 +211,12 @@ func (r *repo) rebase(args []string, opt options, w io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if err = s.checkPlan(); err != nil {
+			return err
+		}
 		return r.saveRebase(s)
 	case "--show-current-patch":
-		if s.Step.ID == "" {
+		if s.Step.ID == "" || s.Step.Action == "exec" {
 			return errors.New("no current patch")
 		}
 		c, err := r.getCommit(s.Step.ID)
@@ -176,8 +234,8 @@ func (r *repo) rebase(args []string, opt options, w io.Writer) error {
 		fmt.Fprintf(w, "commit %s\n\n%s\n", s.Step.ID, c.message)
 		return r.diffTrees(w, nil, a, b, nil, nil)
 	case "--skip":
-		if s.Phase != "conflict" {
-			return errors.New("--skip requires a conflicted patch")
+		if s.Phase != "conflict" && s.Phase != "exec" {
+			return errors.New("--skip requires a conflicted patch or exec stop")
 		}
 	}
 	return r.runSteps(s, action, w)
@@ -191,6 +249,13 @@ func (r *repo) recordStep(s *rebaseState, files snapshot, empty bool) error {
 	}
 	author, msg := c.author, c.message
 	parents := []string{s.Head}
+	if s.Preserve {
+		parents = s.Parents
+		if len(parents) == 0 {
+			parents = []string{s.Head}
+		}
+		defer func() { s.Rewritten[step.ID] = s.Head }()
+	}
 	if foldStep(step.Action) {
 		if s.Applied == 0 {
 			return errors.New("no preceding replayed commit to fold into")
@@ -214,7 +279,7 @@ func (r *repo) recordStep(s *rebaseState, files snapshot, empty bool) error {
 			}
 		}
 	} else {
-		if empty && s.Head != "" && step.Action == "pick" {
+		if empty && s.Head != "" && step.Action == "pick" && s.Empty != "keep" && len(parents) < 2 {
 			parent, err := r.files(firstParent(c))
 			if err != nil {
 				return err
@@ -227,7 +292,7 @@ func (r *repo) recordStep(s *rebaseState, files snapshot, empty bool) error {
 				return nil
 			}
 		}
-		if step.Action == "reword" {
+		if step.Action == "reword" || strings.HasPrefix(step.Action, "merge -c ") {
 			msg, err = r.editMessage(msg, false)
 		}
 		s.Applied++
@@ -276,6 +341,9 @@ func (r *repo) runSteps(s *rebaseState, action string, w io.Writer) error {
 			return err
 		}
 		if phase == "conflict" {
+			if err = r.recordRR(idx, false); err != nil {
+				return err
+			}
 			if err = r.recordStep(s, resolved, maps.Equal(resolved, current)); err != nil {
 				return err
 			}
@@ -288,10 +356,39 @@ func (r *repo) runSteps(s *rebaseState, action string, w io.Writer) error {
 			return errors.New("staged changes remain. Commit them or use commit --amend before continuing")
 		}
 	}
+	if s.Preserve && s.Step.ID != "" && (phase == "edit" || action == "--skip" && phase == "conflict") {
+		s.Rewritten[s.Step.ID] = s.Head
+	}
 	for s.Phase == "" && len(s.Todo) > 0 {
 		step := s.Todo[0]
 		s.Step, s.Todo = step, s.Todo[1:]
-		if step.Action == "drop" {
+		if step.Action == "label" || step.Action == "reset" {
+			if s.Labels == nil {
+				return errors.New("invalid label plan")
+			}
+			if step.Action == "label" {
+				s.Labels[step.ID] = s.Head
+			} else {
+				head, ok := s.Labels[step.ID]
+				if !ok {
+					return fmt.Errorf("unknown rebase label %s", step.ID)
+				}
+				s.Head = head
+				current, err = r.files(head)
+				if err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if step.Action == "exec" {
+			if s.Head == "" {
+				return errors.New("cannot execute before root")
+			}
+			s.Phase = "exec"
+			break
+		}
+		if step.Action == "drop" && !s.Preserve {
 			continue
 		}
 		if step.Action == "break" {
@@ -305,8 +402,48 @@ func (r *repo) runSteps(s *rebaseState, action string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if len(c.parents) > 1 {
-			return errors.New("cannot replay a merge commit")
+		if s.Labels != nil {
+			s.Parents = []string{s.Head}
+			if step.Action == "drop" {
+				continue
+			}
+			if mergeStep(step.Action) {
+				if len(c.parents) < 2 {
+					return errors.New("expected original merge commit")
+				}
+				for _, label := range strings.Fields(step.Action)[2:] {
+					id, ok := s.Labels[label]
+					if !ok || id == "" || s.Head == "" {
+						return fmt.Errorf("missing merge parent %q", label)
+					}
+					if !slices.Contains(s.Parents, id) {
+						s.Parents = append(s.Parents, id)
+					}
+				}
+			}
+		} else if s.Preserve {
+			s.Parents = nil
+			for _, parent := range c.parents {
+				id, ok := s.Rewritten[parent]
+				if !ok {
+					id = s.Onto
+				}
+				if id != "" && !slices.Contains(s.Parents, id) {
+					s.Parents = append(s.Parents, id)
+				}
+			}
+			s.Head = s.Onto
+			if len(s.Parents) > 0 {
+				s.Head = s.Parents[0]
+			}
+			current, err = r.files(s.Head)
+			if err != nil {
+				return err
+			}
+			if step.Action == "drop" {
+				s.Rewritten[step.ID] = s.Head
+				continue
+			}
 		}
 		ancestor, err := r.files(firstParent(c))
 		if err != nil {
@@ -320,11 +457,17 @@ func (r *repo) runSteps(s *rebaseState, action string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		merged, problems, err := r.combine(ancestor, current, patch, cfg)
+		var merged snapshot
+		var problems map[string][]record
+		if len(s.Parents) > 1 {
+			merged, problems, err = r.rebuildMerge(s.Parents, c, patch, cfg)
+		} else {
+			merged, problems, err = r.combine(ancestor, current, patch, cfg)
+		}
 		if err != nil {
 			return err
 		}
-		if len(problems) > 0 {
+		if len(problems) > 0 || (s.Empty == "stop" || s.Empty == "ask") && maps.Equal(merged, current) && !maps.Equal(ancestor, patch) {
 			s.Paths = affectedPaths(current, merged, problems)
 			s.Phase = "conflict"
 			conflicts = problems
@@ -369,7 +512,12 @@ func (r *repo) runSteps(s *rebaseState, action string, w io.Writer) error {
 		return err
 	}
 	switch s.Phase {
+	case "exec":
+		return nil
 	case "conflict":
+		if len(conflicts) == 0 {
+			return mergeConflict{errors.New("commit became empty, use --skip or --continue")}
+		}
 		return mergeConflict{fmt.Errorf("could not apply %s. Conflicts in %s. Resolve with add or rm, then run rebase --continue, --skip or --abort", s.Step.ID[:7], strings.Join(keys(conflicts), ", "))}
 	case "edit":
 		fmt.Fprintf(w, "Stopped at %s. Use commit --amend, then rebase --continue.\n", s.Head[:7])

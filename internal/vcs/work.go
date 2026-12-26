@@ -2,6 +2,7 @@ package vcs
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -398,6 +399,9 @@ func (r *repo) add(args []string, opt options) error {
 		}
 		idx.entries[name] = []record{rec}
 	}
+	if err := r.recordRR(idx, false); err != nil {
+		return err
+	}
 	return r.saveIndex(idx)
 }
 
@@ -596,6 +600,14 @@ func (r *repo) status(out io.Writer, opt options) error {
 	} else {
 		fmt.Fprintf(out, "On branch %s\n", strings.TrimPrefix(branch, "refs/heads/"))
 	}
+	if exists(r.file(sequenceFile)) {
+		if raw, e := os.ReadFile(r.file(sequenceFile)); e == nil {
+			var s seqState
+			if json.Unmarshal(raw, &s) == nil {
+				fmt.Fprintf(out, "%s in progress, %d remaining. Use --continue, --skip or --abort.\n", s.Command, len(s.Todo))
+			}
+		}
+	}
 	if err := r.rebaseStatus(out); err != nil {
 		return err
 	}
@@ -646,6 +658,22 @@ func (r *repo) diff(w io.Writer, opt options, args []string) error {
 	}
 	if opt.has("--check") && (opt.has("--name-only") || opt.has("--name-status")) {
 		return errors.New("choose one diff output format")
+	}
+	if len(args) == 1 && strings.Contains(args[0], "..") {
+		l, h, three, err := r.revPair(args[0])
+		if err != nil {
+			return err
+		}
+		if three {
+			l, err = r.base(l, h)
+			if err != nil {
+				return err
+			}
+			if l == "" {
+				return errors.New("no merge base")
+			}
+		}
+		args = []string{l, h}
 	}
 	cached := opt.has("--cached") || opt.has("--staged")
 	if len(args) > 2 || cached && len(args) > 1 || opt.has("--name-only") && opt.has("--name-status") {
@@ -722,6 +750,22 @@ func (r *repo) diff(w io.Writer, opt options, args []string) error {
 }
 
 func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *index, unmerged map[string]bool, paths ...string) error {
+	if !opt.has("--diff-algorithm") && r.setting("diff", "algorithm") != "" {
+		if opt == nil {
+			opt = options{}
+		}
+		opt["--diff-algorithm"] = r.setting("diff", "algorithm")
+	}
+	context, err := diffSetup(opt)
+	if err != nil {
+		return err
+	}
+	var stats diffSummary
+	show := opt.has("-p") || opt.has("--patch") || !(opt.has("--stat") || opt.has("--shortstat") || opt.has("--numstat"))
+	if opt.has("--quiet") {
+		w = io.Discard
+	}
+	different := false
 	threshold, err := r.renameThreshold("diff", opt)
 	if err != nil {
 		return err
@@ -746,6 +790,7 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 		source = r.attributesFor(after, fromTree)
 	}
 	r.attr = source
+	copies := map[string]bool{}
 	renamed := map[string]rename{}
 	if idx == nil {
 		deleted, added := snapshot{}, snapshot{}
@@ -767,6 +812,41 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 			delete(seen, src)
 			renamed[m.to] = m
 		}
+		if opt.has("--find-copies") || opt.has("--find-copies-harder") {
+			limit, e := r.renameThreshold("diff", options{"--find-renames": opt["--find-copies"]})
+			if e != nil {
+				return e
+			}
+			candidates := snapshot{}
+			byID := map[string]string{}
+			for _, p := range keys(before) {
+				if before[p] != after[p] || opt.has("--find-copies-harder") {
+					candidates[p] = before[p]
+					byID[before[p].id] = p
+				}
+			}
+			for _, p := range keys(added) {
+				if renamed[p].to != "" {
+					continue
+				}
+				if src := byID[added[p].id]; src != "" && (before[src].mode == added[p].mode || regular(before[src]) && regular(added[p])) {
+					renamed[p] = rename{src, p, 100}
+					copies[p] = true
+					continue
+				}
+				if len(candidates) > 50000/len(added) {
+					continue
+				}
+				matched, e := r.renames(candidates, snapshot{p: added[p]}, limit, "diff")
+				if e != nil {
+					return e
+				}
+				for _, m := range matched {
+					renamed[p] = m
+					copies[p] = true
+				}
+			}
+		}
 	}
 	match := func(name string) bool {
 		if len(paths) == 0 {
@@ -774,7 +854,7 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 		}
 		key := r.pathKey(name)
 		for _, prefix := range paths {
-			if prefix == "" || prefix == key || strings.HasPrefix(key, prefix+"/") {
+			if glob, _ := path.Match(prefix, key); glob || prefix == "" || prefix == key || strings.HasPrefix(key, prefix+"/") {
 				return true
 			}
 		}
@@ -816,11 +896,15 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 			continue
 		}
 		if opt.has("--name-only") {
+			different = true
 			fmt.Fprintln(w, p)
 			continue
 		}
 		if opt.has("--name-status") {
+			different = true
 			switch {
+			case copies[p]:
+				fmt.Fprintf(w, "C%03d\t%s\t%s\n", move.score, src, p)
 			case unmerged[p]:
 				fmt.Fprintf(w, "U\t%s\n", p)
 			case renaming:
@@ -837,18 +921,6 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 			if idx == nil || a == b {
 				continue
 			}
-		}
-		if !opt.has("--check") {
-			fmt.Fprintf(w, "diff --git a/%s b/%s\n", src, p)
-			if a.mode != b.mode && a.mode != 0 && b.mode != 0 {
-				fmt.Fprintf(w, "old mode %o\nnew mode %o\n", a.mode, b.mode)
-			}
-			if renaming {
-				fmt.Fprintf(w, "similarity index %d%%\nrename from %s\nrename to %s\n", move.score, src, p)
-			}
-		}
-		if a.id == b.id {
-			continue
 		}
 		if a.mode == 0160000 {
 			left = gitlinkText(a)
@@ -872,54 +944,94 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 		if err != nil {
 			return err
 		}
-		if attrs["diff"] == "-" || attrs["diff"] != "+" && (bytes.IndexByte(left, 0) >= 0 || bytes.IndexByte(right, 0) >= 0) {
-			if !opt.has("--check") {
-				fmt.Fprintln(w, "Binary files differ")
-			}
-			continue
-		}
+		binary := attrs["diff"] == "-" || attrs["diff"] != "+" && (bytes.IndexByte(left, 0) >= 0 || bytes.IndexByte(right, 0) >= 0)
 		if opt.has("--check") {
-			if checkPatch(w, p, left, right, attrs) {
+			if !binary && checkPatch(w, p, left, right, attrs) {
 				problems = true
 			}
 			continue
 		}
-		from, to := "a/"+src, "b/"+p
-		if a.id == "" {
+		var edits []lineEdit
+		var old []string
+		if !binary && a.id != b.id {
+			old = lines(left)
+			edits = changes(old, lines(right), opt)
+		}
+		if len(edits) == 0 && !binary && !renaming && a.mode == b.mode {
+			continue
+		}
+		different = true
+		add, del := 0, 0
+		for _, e := range edits {
+			add += len(e.replacement)
+			del += e.end - e.start
+		}
+		name := p
+		if renaming {
+			name = src + " => " + p
+		}
+		stats.file(w, name, add, del, binary, opt)
+		if !show {
+			continue
+		}
+		from, to := quotePatch("a/"+src), quotePatch("b/"+p)
+		fmt.Fprintln(w, paint("diff --git "+from+" "+to, "1", opt))
+		switch {
+		case a.id == "":
+			fmt.Fprintf(w, "new file mode %o\n", b.mode)
 			from = "/dev/null"
-		}
-		if b.id == "" {
+		case b.id == "":
+			fmt.Fprintf(w, "deleted file mode %o\n", a.mode)
 			to = "/dev/null"
+		case a.mode != b.mode:
+			fmt.Fprintf(w, "old mode %o\nnew mode %o\n", a.mode, b.mode)
 		}
-		old, new := lines(left), lines(right)
-		start, end := 0, 0
-		for start < len(old) && start < len(new) && old[start] == new[start] {
-			start++
+		if renaming {
+			kind := "rename"
+			if copies[p] {
+				kind = "copy"
+			}
+			fmt.Fprintf(w, "similarity index %d%%\n%s from %s\n%s to %s\n", move.score, kind, quotePatch(src), kind, quotePatch(p))
 		}
-		for end < len(old)-start && end < len(new)-start && old[len(old)-1-end] == new[len(new)-1-end] {
-			end++
+		if a.id == b.id {
+			continue
 		}
-		lead, tail := min(3, start), min(3, end)
-		a0, b0 := start-lead+1, start-lead+1
-		if len(old) == 0 {
-			a0 = 0
+		id := func(e entry) string {
+			s := e.id
+			if s == "" {
+				s = strings.Repeat("0", 40)
+			}
+			if opt.has("--binary") || opt.has("--full-index") {
+				return s
+			}
+			return s[:7]
 		}
-		if len(new) == 0 {
-			b0 = 0
+		fmt.Fprintf(w, "index %s..%s", id(a), id(b))
+		if a.mode == b.mode {
+			fmt.Fprintf(w, " %o", a.mode)
 		}
-		fmt.Fprintf(w, "--- %s\n+++ %s\n@@ -%d,%d +%d,%d @@\n", from, to, a0, len(old)-start-end+lead+tail, b0, len(new)-start-end+lead+tail)
-		printLines := func(prefix string, ll []string) {
-			for _, s := range ll {
-				fmt.Fprint(w, prefix, s)
-				if !strings.HasSuffix(s, "\n") {
-					fmt.Fprint(w, "\n\\ No newline at end of file\n")
+		fmt.Fprintln(w)
+		if binary {
+			if opt.has("--binary") {
+				if err := binaryPatch(w, left, right); err != nil {
+					return err
 				}
+			} else {
+				fmt.Fprintf(w, "Binary files %s and %s differ\n", from, to)
+			}
+			continue
+		}
+		if len(edits) > 0 {
+			fmt.Fprintln(w, paint("--- "+from, "1", opt))
+			fmt.Fprintln(w, paint("+++ "+to, "1", opt))
+			for _, h := range hunks(len(old), edits, context) {
+				h.print(w, old, opt)
 			}
 		}
-		printLines(" ", old[start-lead:start])
-		printLines("-", old[start:len(old)-end])
-		printLines("+", new[start:len(new)-end])
-		printLines(" ", old[len(old)-end:len(old)-end+tail])
+	}
+	stats.total(w, opt)
+	if different && (opt.has("--exit-code") || opt.has("--quiet")) {
+		return ErrNoMatch
 	}
 	if problems {
 		return errors.New("patch check failed")

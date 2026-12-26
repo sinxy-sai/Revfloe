@@ -148,6 +148,10 @@ func (r *repo) alignRenames(base, left, right snapshot, threshold int) (map[stri
 		return nil, err
 	}
 	forced := map[string]bool{}
+	if mode := strings.ToLower(r.setting("merge", "directoryrenames")); mode == "" || mode == "conflict" || gitTrue(mode) {
+		moveAdditions(base, left, right, ours, theirs, forced, !gitTrue(mode))
+		moveAdditions(base, right, left, theirs, ours, forced, !gitTrue(mode))
+	}
 	all := maps.Clone(ours)
 	maps.Copy(all, theirs)
 	for _, src := range keys(all) {

@@ -27,7 +27,7 @@ revfloe tag -a v0.1 -m "First draft"
 | 取消暂存并回退本地提交 | `revfloe reset --mixed HEAD~1` | 移动分支并重建索引 |
 | 撤销已发布的普通提交 | `revfloe revert 提交ID` | 新增反向提交 |
 
-**`reset --hard` 会覆盖已跟踪文件的未提交修改。** 在练习副本中试用。`ORIG_HEAD` 能定位最近一次移动前的提交，无法找回未提交的磁盘内容。`rebase` 会产生新的提交 ID，适合尚未发布的线性分支。发生冲突时，`rebase` 会停在当前提交。解决并暂存后用 `revfloe rebase --continue` 继续，用 `revfloe rebase --abort` 返回原分支。单独运行 `cherry-pick` 遇到冲突会保留原状态。详见[合并与交互式变基](merge-rebase.md)。
+**`reset --hard` 会覆盖已跟踪文件的未提交修改。** 在练习副本中试用。`ORIG_HEAD` 能定位最近一次移动前的提交，无法找回未提交的磁盘内容。`rebase` 会产生新的提交 ID，适合尚未发布的分支。发生冲突时，`rebase` 会停在当前提交。解决并暂存后用 `revfloe rebase --continue` 继续，用 `revfloe rebase --abort` 返回原分支。`cherry-pick`、`revert` 和 `am` 发生冲突时也可继续、跳过或中止。参阅[历史与补丁](history-patches.md)。详见[合并与交互式变基](merge-rebase.md)。
 
 ## 两个工作副本
 

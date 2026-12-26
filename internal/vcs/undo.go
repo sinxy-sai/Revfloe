@@ -3,7 +3,6 @@ package vcs
 import (
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"strings"
 )
@@ -133,9 +132,16 @@ func (r *repo) reset(revision string, soft, hard bool) error {
 		return err
 	}
 	if hard {
-		from, err := idx.state()
-		if err != nil {
-			return err
+		from := snapshot{}
+		for p, list := range idx.entries {
+			if len(list) > 0 {
+				from[p] = list[0].entry
+			}
+		}
+		if exists(r.file("MERGE_RR")) {
+			if e := r.setMeta("MERGE_RR", nil); e != nil {
+				return e
+			}
 		}
 		return r.transition(from, files, nil, true, finish)
 	}
@@ -162,89 +168,4 @@ func (r *repo) replaceIndex(idx *index, finish func() error) error {
 		return err
 	}
 	return finish()
-}
-
-// Replay a single patch over a snapshot. A conflict leaves the current
-// branch and index intact. Newly written objects are still unreachable.
-func (r *repo) applyCommit(onto snapshot, parent, id string, reverse bool) (snapshot, string, error) {
-	c, err := r.getCommit(id)
-	if err != nil {
-		return nil, "", err
-	}
-	if r.shallow[id] {
-		return nil, "", errors.New("deepen history before replaying a shallow boundary")
-	}
-	if len(c.parents) > 1 {
-		return nil, "", errors.New("cannot replay a merge commit")
-	}
-	base := ""
-	if len(c.parents) == 1 {
-		base = c.parents[0]
-	}
-	before, err := r.files(base)
-	if err != nil {
-		return nil, "", err
-	}
-	after, err := r.files(id)
-	if err != nil {
-		return nil, "", err
-	}
-	message, author := c.message, c.author
-	if reverse {
-		before, after = after, before
-		author = ""
-		message = fmt.Sprintf("Revert %q\n\nThis reverts commit %s.", strings.Split(c.message, "\n")[0], id)
-	}
-	merged, conflicts, err := r.mergeSnapshots(before, onto, after, id)
-	if err != nil {
-		return nil, "", err
-	}
-	if len(conflicts) > 0 {
-		return nil, "", fmt.Errorf("conflict applying %s in %s; branch unchanged", id[:7], strings.Join(keys(conflicts), ", "))
-	}
-	if maps.Equal(merged, onto) {
-		return onto, parent, nil
-	}
-	next, err := r.commitAs(merged, []string{parent}, message, author)
-	return merged, next, err
-}
-
-func (r *repo) replay(cmd, rev string, w io.Writer) error {
-	ref, tip, err := r.head()
-	if err != nil {
-		return err
-	}
-	if tip == "" {
-		return errors.New("no commits yet")
-	}
-	id, err := r.resolve(rev)
-	if err != nil {
-		return err
-	}
-	id, err = r.peel(id, "commit")
-	if err != nil {
-		return err
-	}
-	before, err := r.files(tip)
-	if err != nil {
-		return err
-	}
-	current, next, err := r.applyCommit(before, tip, id, cmd == "revert")
-	if err != nil {
-		return err
-	}
-	if next == tip {
-		return errors.New("nothing to apply")
-	}
-	err = r.transition(before, current, nil, false, func() error {
-		c, err := r.getCommit(next)
-		if err != nil {
-			return err
-		}
-		return r.update(ref, tip, next, cmd+": "+strings.Split(c.message, "\n")[0])
-	})
-	if err == nil {
-		fmt.Fprintf(w, "%s %s -> %s\n", cmd, tip[:7], next[:7])
-	}
-	return err
 }

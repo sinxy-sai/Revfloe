@@ -99,6 +99,9 @@ func (r *repo) commitIndex(message string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err = r.recordRR(idx, false); err != nil {
+		return err
+	}
 	before, err := r.files(tip)
 	if err != nil {
 		return err
@@ -159,7 +162,7 @@ func (r *repo) commitIndex(message string, w io.Writer) error {
 }
 
 func (r *repo) clearMerge() error {
-	for _, name := range []string{"MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE"} {
+	for _, name := range []string{"MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", "MERGE_RR"} {
 		if err := r.setMeta(name, nil); err != nil {
 			return err
 		}
@@ -172,6 +175,12 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 	idx, err := r.readIndex()
 	if err != nil {
 		return err
+	}
+	if len(conflicts) > 0 {
+		conflicts, err = r.reuseRR(to, conflicts)
+		if err != nil {
+			return err
+		}
 	}
 	if !abort {
 		if exists(r.file("MERGE_HEAD")) {
@@ -517,6 +526,9 @@ func (r *repo) merge(other, label string, opt options, w io.Writer) error {
 		fmt.Fprintln(w, "Already up to date.")
 		return nil
 	}
+	if base == tip && opt.has("--squash") {
+		return r.transition(original, target, nil, false, func() error { return nil })
+	}
 	if base == tip && (tip == "" || !opt.has("--no-ff")) {
 		err = r.transition(original, target, nil, false, func() error { return r.mergeTip(ref, tip, other, "merge "+label+": Fast-forward") })
 		if err == nil {
@@ -541,6 +553,21 @@ func (r *repo) merge(other, label string, opt options, w io.Writer) error {
 	if message == "" {
 		message = "Merge " + label
 	}
+	return r.finishMerge(ref, tip, []string{other}, label, message, original, files, conflicts, opt, w)
+}
+func (r *repo) finishMerge(ref, tip string, others []string, label, message string, original, files snapshot, conflicts map[string][]record, opt options, w io.Writer) error {
+	var err error
+	if opt.has("--squash") {
+		err = r.transition(original, files, conflicts, false, func() error { return nil })
+		if err != nil {
+			return err
+		}
+		if len(conflicts) > 0 {
+			return mergeConflict{errors.New("squash conflicts, resolve and commit the index")}
+		}
+		fmt.Fprintln(w, "Squash prepared. Commit the index to record the result.")
+		return nil
+	}
 	if len(conflicts) > 0 || opt.has("--no-commit") {
 		err = r.transition(original, files, conflicts, false, func() error {
 			var state strings.Builder
@@ -564,7 +591,7 @@ func (r *repo) merge(other, label string, opt options, w io.Writer) error {
 			if err := r.setMeta("ORIG_HEAD", []byte(tip+"\n")); err != nil {
 				return err
 			}
-			return r.setMeta("MERGE_HEAD", []byte(other+"\n"))
+			return r.setMeta("MERGE_HEAD", []byte(strings.Join(others, "\n")+"\n"))
 		})
 		if err != nil {
 			return err
@@ -575,7 +602,7 @@ func (r *repo) merge(other, label string, opt options, w io.Writer) error {
 		}
 		return mergeConflict{fmt.Errorf("merge conflicts in %s. Resolve with add or rm, then run merge --continue or merge --abort", strings.Join(keys(conflicts), ", "))}
 	}
-	id, err := r.newCommit(files, []string{tip, other}, message)
+	id, err := r.newCommit(files, append([]string{tip}, others...), message)
 	if err != nil {
 		return err
 	}

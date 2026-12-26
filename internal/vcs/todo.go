@@ -21,6 +21,21 @@ var todoActions = map[string]string{
 	"squash": "squash", "s": "squash", "fixup": "fixup", "f": "fixup", "drop": "drop", "d": "drop", "break": "break", "b": "break",
 }
 
+func replayLabel(s string) bool {
+	return s != "" && !strings.ContainsAny(s, " \r\n\t\x00#") && validRef("refs/rewritten/"+s) == nil
+}
+func mergeStep(action string) bool {
+	words := strings.Fields(action)
+	if len(words) < 3 || words[0] != "merge" || words[1] != "-C" && words[1] != "-c" {
+		return false
+	}
+	for _, s := range words[2:] {
+		if !replayLabel(s) {
+			return false
+		}
+	}
+	return true
+}
 func foldStep(action string) bool {
 	return action == "squash" || action == "fixup" || action == "fixup -C" || action == "fixup -c"
 }
@@ -30,7 +45,7 @@ func foldStep(action string) bool {
 func parseTodo(data string, allowed []replayStep, hasPrevious bool) ([]replayStep, error) {
 	ids := map[string]bool{}
 	for _, item := range allowed {
-		if item.ID != "" {
+		if validOID(item.ID) && item.Action != "exec" && item.Action != "label" && item.Action != "reset" {
 			ids[item.ID] = true
 		}
 	}
@@ -41,7 +56,45 @@ func parseTodo(data string, allowed []replayStep, hasPrevious bool) ([]replaySte
 		if len(words) == 0 || strings.HasPrefix(words[0], "#") {
 			continue
 		}
+		if words[0] == "exec" || words[0] == "x" {
+			line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), words[0]))
+			if line == "" || strings.ContainsAny(line, "\x00\r") {
+				return nil, errors.New("invalid exec step")
+			}
+			steps = append(steps, replayStep{"exec", line})
+			continue
+		}
+		if words[0] == "label" || words[0] == "l" || words[0] == "reset" || words[0] == "t" {
+			if len(words) != 2 || !replayLabel(words[1]) {
+				return nil, fmt.Errorf("invalid label on line %d", i+1)
+			}
+			action := "reset"
+			if words[0] == "l" || words[0] == "label" {
+				action = "label"
+			}
+			steps = append(steps, replayStep{action, words[1]})
+			continue
+		}
 		action := todoActions[words[0]]
+		if words[0] == "merge" || words[0] == "m" {
+			if len(words) < 4 || words[1] != "-C" && words[1] != "-c" {
+				return nil, errors.New("merge expects -C or -c, original commit and labels")
+			}
+			action = "merge " + words[1]
+			for _, word := range words[3:] {
+				if strings.HasPrefix(word, "#") {
+					break
+				}
+				if !replayLabel(word) {
+					return nil, errors.New("invalid merge label")
+				}
+				action += " " + word
+			}
+			if !mergeStep(action) {
+				return nil, errors.New("merge needs a label")
+			}
+			words = words[1:]
+		}
 		if action == "break" && len(words) == 1 {
 			steps = append(steps, replayStep{Action: action})
 			continue
@@ -76,7 +129,7 @@ func parseTodo(data string, allowed []replayStep, hasPrevious bool) ([]replaySte
 		}
 		steps = append(steps, replayStep{action, id})
 	}
-	if len(steps) == 0 && len(allowed) > 0 {
+	if len(used) == 0 && !hasPrevious && len(allowed) > 0 {
 		return nil, errors.New("empty rebase plan, use explicit drop instructions to omit all commits")
 	}
 	return steps, nil
@@ -241,6 +294,10 @@ func (r *repo) editTodo(items []replayStep, prior bool, opt options) ([]replaySt
 	} else {
 		var b strings.Builder
 		for _, item := range items {
+			if item.Action == "label" || item.Action == "reset" || item.Action == "exec" {
+				fmt.Fprintln(&b, item.Action, item.ID)
+				continue
+			}
 			if item.Action == "break" {
 				b.WriteString("break\n")
 				continue
@@ -250,9 +307,14 @@ func (r *repo) editTodo(items []replayStep, prior bool, opt options) ([]replaySt
 				return nil, err
 			}
 			title, _, _ := strings.Cut(c.message, "\n")
-			fmt.Fprintf(&b, "%s %s %s\n", item.Action, item.ID, strings.TrimSpace(title))
+			if mergeStep(item.Action) {
+				parts := strings.Fields(item.Action)
+				fmt.Fprintf(&b, "merge %s %s %s # %s\n", parts[1], item.ID, strings.Join(parts[2:], " "), strings.TrimSpace(title))
+			} else {
+				fmt.Fprintf(&b, "%s %s %s\n", item.Action, item.ID, strings.TrimSpace(title))
+			}
 		}
-		b.WriteString("\n# Reorder lines to replay changes from top to bottom.\n# p pick, r reword, e edit, s squash, f fixup [-c|-C], d drop, b break\n# Removing a line omits its commit. Use drop to explicitly discard it.\n")
+		b.WriteString("\n# Reorder lines to replay changes from top to bottom.\n# p pick, r reword, e edit, s squash, f fixup [-c|-C], d drop, b break, x exec, l label, t reset, m merge -C\n# Removing a line omits its commit. Use drop to explicitly discard it.\n")
 		data, err = r.editText(true, b.String(), false)
 	}
 	if err != nil {

@@ -17,6 +17,9 @@ go vet ./...
 | [undo_test.go](../internal/vcs/undo_test.go) | 路径恢复、重置失败回滚、撤销和重放、换行及配置、远端默认分支 |
 | [lines_test.go](../internal/vcs/lines_test.go) | 三方文本编辑及取消合并时保留无关文件 |
 | [merge_compat_test.go](../internal/vcs/merge_compat_test.go) | 文件改名、局部冲突与重建、可执行位、递归合并基、Git 对照与变基结果树 |
+| [history_tools_test.go](../internal/vcs/history_tools_test.go) | 范围、作者与内容检索，四种差异算法的随机往返，Git 双向二进制补丁和邮件互操作 |
+| [history_more_test.go](../internal/vcs/history_more_test.go) | 按块暂存和撤回、等价补丁、显式拓扑计划、拉取变基和自动储藏 |
+| [replay_tools_test.go](../internal/vcs/replay_tools_test.go) | 多提交操作的暂停与恢复、多头合并、目录移动、Git 双向冲突缓存和命令失败恢复 |
 | [rebase_test.go](../internal/vcs/rebase_test.go) | 连续冲突、跳过与中止、事务恢复、并发移动分支、交互计划、编辑器和自动折叠 |
 | [refspec_test.go](../internal/vcs/refspec_test.go) | 通配与排除映射、临时映射、上游、远端改名、打包引用和标签清理、租约与原子推送 |
 | [shallow_test.go](../internal/vcs/shallow_test.go) | 与 Git 双向克隆、缩短、加深、补全、日期和排除、浅源、标签、垃圾回收和事务中断 |
@@ -47,6 +50,14 @@ go test ./internal/vcs -run 'Test(Index|GitSplit|GitSparse|ResolveUndo|Attribute
 ```
 
 在 Windows 和 Linux 各跑一遍。两端使用各自的临时文件系统。测试在 Windows 上检查大小写别名，在 Linux 上同时创建大小写不同的路径。若 Windows 账户没有创建符号链接的权限，父目录链接检查可在 Linux 上执行。
+
+## 单独验证历史和补丁
+
+```sh
+go test ./internal/vcs -run 'Test(History|Diff|Patch|ApplyAndAM|Sequence|Octopus|Squash|Rerere|PullRebase|DefaultMetadata)' -count=1 -v
+```
+
+互操作用例需要系统 Git。测试在临时仓库内进行，将补丁交给另一套程序处理，再比较索引、提交图和树 ID。随机差异用例使用固定种子，可复现同一组编辑。
 
 ## 单独验证合并与变基
 

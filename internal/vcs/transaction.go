@@ -97,10 +97,10 @@ func (r *repo) txPath(name string, work bool) (string, error) {
 		return r.work(name), nil
 	}
 	switch name {
-	case "info/sparse-checkout", "config.worktree", "REVFLOE_BISECT", "HEAD", "index", "config", "packed-refs", "shallow", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", replayFile, "REBASE_HEAD", "FETCH_HEAD":
+	case sequenceFile, "CHERRY_PICK_HEAD", "REVERT_HEAD", "MERGE_RR", "REVFLOE_AUTOSTASH", "info/sparse-checkout", "config.worktree", "REVFLOE_BISECT", "HEAD", "index", "config", "packed-refs", "shallow", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", replayFile, "REBASE_HEAD", "FETCH_HEAD":
 	default:
 		ref := strings.TrimPrefix(name, "logs/")
-		if validRef(ref) != nil {
+		if validRef(ref) != nil && !rrPath(name) {
 			return "", fmt.Errorf("unsupported metadata path: %s", name)
 		}
 	}

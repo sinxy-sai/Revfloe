@@ -52,7 +52,7 @@ func (r *repo) file(name string) string {
 	dir := r.dir
 	first, _, _ := strings.Cut(name, "/")
 	switch first {
-	case "refs", "packed-refs", "objects", "shallow", "config", "lfs", "worktrees", "modules", "revfloe.guard", "logs", "info", "hooks":
+	case "rr-cache", "refs", "packed-refs", "objects", "shallow", "config", "lfs", "worktrees", "modules", "revfloe.guard", "logs", "info", "hooks":
 		if name != "logs/HEAD" && name != "info/sparse-checkout" {
 			dir = r.commonDir()
 		}

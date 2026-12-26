@@ -22,6 +22,11 @@ type rebaseState struct {
 	Step                      replayStep
 	Todo                      []replayStep
 	Paths                     []string
+	Preserve                  bool
+	Labels                    map[string]string
+	Rewritten                 map[string]string
+	Parents                   []string
+	Empty                     string
 }
 
 func (r *repo) readRebase() (*rebaseState, error) {
@@ -50,17 +55,44 @@ func (r *repo) readRebase() (*rebaseState, error) {
 	if s.Ref != "HEAD" && (!strings.HasPrefix(s.Ref, "refs/heads/") || validRef(s.Ref) != nil) {
 		return nil, invalid
 	}
-	if s.Phase != "edit" && s.Phase != "break" && s.Phase != "conflict" {
+	for label, id := range s.Labels {
+		if !replayLabel(label) || id != "" && !validOID(id) {
+			return nil, invalid
+		}
+	}
+	if s.Preserve && s.Rewritten == nil {
+		return nil, invalid
+	}
+	for _, p := range s.Parents {
+		if !validOID(p) {
+			return nil, invalid
+		}
+	}
+	for a, b := range s.Rewritten {
+		if !validOID(a) || b != "" && !validOID(b) {
+			return nil, invalid
+		}
+	}
+	if s.Phase == "exec" && s.Step.Action != "exec" {
+		return nil, invalid
+	}
+	if s.Phase != "exec" && s.Phase != "edit" && s.Phase != "break" && s.Phase != "conflict" {
 		return nil, invalid
 	}
 	if s.Phase == "break" && s.Step.Action != "break" || s.Phase == "edit" && s.Step.Action != "edit" || s.Phase == "conflict" && s.Step.ID == "" {
 		return nil, invalid
 	}
 	for _, step := range append([]replayStep{s.Step}, s.Todo...) {
+		if (step.Action == "label" || step.Action == "reset") && replayLabel(step.ID) {
+			continue
+		}
+		if step.Action == "exec" && step.ID != "" && !strings.ContainsAny(step.ID, "\r\n\x00") {
+			continue
+		}
 		if step.Action == "break" && step.ID == "" {
 			continue
 		}
-		if !validOID(step.ID) || todoActions[step.Action] != step.Action && !foldStep(step.Action) || step.Action == "" {
+		if !validOID(step.ID) || todoActions[step.Action] != step.Action && !foldStep(step.Action) && !mergeStep(step.Action) || step.Action == "" {
 			return nil, invalid
 		}
 	}
@@ -89,7 +121,7 @@ func (r *repo) resumeState() (*rebaseState, error) {
 			return nil, err
 		}
 	}
-	if s.Step.ID != "" {
+	if s.Step.ID != "" && s.Step.Action != "exec" {
 		if err := r.expect("REBASE_HEAD", []byte(s.Step.ID+"\n")); err != nil {
 			return nil, err
 		}
@@ -105,7 +137,7 @@ func (r *repo) saveRebase(s *rebaseState) error {
 			return err
 		}
 		data = append(raw, '\n')
-		if s.Step.ID != "" {
+		if s.Step.ID != "" && s.Step.Action != "exec" {
 			step = []byte(s.Step.ID + "\n")
 		}
 	}
@@ -154,6 +186,18 @@ func affectedPaths(before, after snapshot, conflicts map[string][]record) []stri
 // already staged as resolved. Preserve unrelated edits and never classify
 // an untracked obstruction as a file owned by the operation.
 func (r *repo) discardStep(before, after snapshot, paths []string, conflicts map[string][]record, skipping bool, finish func() error) error {
+	if exists(r.file("MERGE_RR")) {
+		if err := r.setMeta("MERGE_RR", nil); err != nil {
+			return err
+		}
+	}
+	if len(conflicts) > 0 {
+		var err error
+		conflicts, err = r.reuseRR(after, conflicts)
+		if err != nil {
+			return err
+		}
+	}
 	if err := r.checkSnapshot(after); err != nil {
 		return err
 	}

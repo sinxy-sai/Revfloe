@@ -17,10 +17,15 @@
 | [stash.go](../internal/vcs/stash.go)、[bisect.go](../internal/vcs/bisect.go)、[search.go](../internal/vcs/search.go) | 储藏、清理、回归二分、内容检索和逐行追溯 |
 | [archive.go](../internal/vcs/archive.go)、[bundle.go](../internal/vcs/bundle.go) | 快照归档、离线仓库生成、验证与导入 |
 | [work.go](../internal/vcs/work.go) | 暂存、移除、忽略规则、状态及差异 |
-| [history.go](../internal/vcs/history.go)、[undo.go](../internal/vcs/undo.go) | 提交图、检出、合并流程、恢复、重置和单提交重放 |
+| [history.go](../internal/vcs/history.go)、[undo.go](../internal/vcs/undo.go) | 提交图、检出、合并流程、恢复和重置 |
+| [walk.go](../internal/vcs/walk.go)、[history_output.go](../internal/vcs/history_output.go) | 修订范围、提交筛选、格式化和图形输出 |
+| [edits.go](../internal/vcs/edits.go)、[add_patch.go](../internal/vcs/add_patch.go) | 差异算法、上下文分块和交互式索引更新 |
+| [patch_parse.go](../internal/vcs/patch_parse.go)、[patch_apply.go](../internal/vcs/patch_apply.go)、[patch_binary.go](../internal/vcs/patch_binary.go) | 文本与二进制补丁解析、校验、反向应用和三方合并 |
+| [mail_patch.go](../internal/vcs/mail_patch.go)、[sequence.go](../internal/vcs/sequence.go) | 邮件导入导出、补丁 ID、挑选和撤销序列 |
+| [merge_many.go](../internal/vcs/merge_many.go)、[rerere.go](../internal/vcs/rerere.go) | 目录移动、多分支合并和冲突解决复用 |
 | [rename.go](../internal/vcs/rename.go)、[merge.go](../internal/vcs/merge.go) | 文件改名、递归合并基、路径对齐和三方合并 |
 | [lines.go](../internal/vcs/lines.go)、[conflict.go](../internal/vcs/conflict.go) | 文本编辑区间、冲突标记、索引版本选择和重建 |
-| [rebase.go](../internal/vcs/rebase.go)、[rebase_state.go](../internal/vcs/rebase_state.go)、[todo.go](../internal/vcs/todo.go) | 交互式变基、重放计划、编辑器、暂停和恢复 |
+| [rebase.go](../internal/vcs/rebase.go)、[rebase_state.go](../internal/vcs/rebase_state.go)、[todo.go](../internal/vcs/todo.go)、[rebase_driver.go](../internal/vcs/rebase_driver.go) | 交互式变基、重放计划、编辑器、暂停和恢复 |
 | [reflog.go](../internal/vcs/reflog.go)、[reflog_cmd.go](../internal/vcs/reflog_cmd.go) | 引用更新、日志读写、时间选择和清理 |
 | [transaction.go](../internal/vcs/transaction.go)、[journal.go](../internal/vcs/journal.go) | 记录变更前后的状态、持久化清单、校验、恢复和清理 |
 | [guard_windows.go](../internal/vcs/guard_windows.go)、[guard_unix.go](../internal/vcs/guard_unix.go) | 平台文件锁和重命名持久化 |

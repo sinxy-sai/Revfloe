@@ -2,6 +2,8 @@
 
 先判断上一次操作是否已经结束。已经完成的提交、重置和切换可通过引用日志查找。意外退出留下的未完成操作则通过本地事务恢复。合并冲突和变基暂停会保存进度。用 `revfloe status` 确认正在执行的操作，解决冲突后运行 `revfloe merge --continue` 或 `revfloe rebase --continue`。若程序明确报告事务中断，先按下文恢复事务，再检查合并或变基进度。详见[合并与变基](merge-rebase.md)。
 
+`cherry-pick`、`revert` 和 `am` 暂停时，`status` 会显示剩余数量。解决当前冲突后暂存，再对相同命令使用 `--continue`。`--skip` 丢弃当前补丁，`--abort` 回到整组操作开始时的状态，`--quit` 保留当前结果并结束队列。上述进度由发起操作的工作树单独保存。详见[挑选和撤销](history-patches.md)。
+
 抓取过程中断时，`recover` 会将本地引用、打包引用、日志、`FETCH_HEAD` 与 `shallow` 一起还原。选择 `recover --continue` 时会根据计划中的浅边界检查目标对象。恢复完成后用 `revfloe rev-parse --is-shallow-repository` 和 `revfloe fsck --full` 核对。若推送已在服务端完成，本地回滚不会撤回远端的更新。详见[引用映射与浅仓库](remotes.md)。
 
 ## 找回一个提交
