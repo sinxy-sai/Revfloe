@@ -17,6 +17,7 @@ type wireSession struct {
 	caps         map[string]string
 	refs, peeled map[string]string
 	head         string
+	shallow      boundary
 }
 
 func (r *repo) connect(e endpoint, service string) (*wireSession, error) {
@@ -172,6 +173,16 @@ func (s *wireSession) advertisement(src io.Reader) error {
 		if s.version == 2 {
 			return s.capability(line)
 		}
+		if id, ok := strings.CutPrefix(line, "shallow "); ok {
+			if !validOID(id) || id == zeroID {
+				return errProtocol
+			}
+			if s.shallow == nil {
+				s.shallow = boundary{}
+			}
+			s.shallow[id] = true
+			return nil
+		}
 		record, caps, _ := strings.Cut(line, "\x00")
 		for _, c := range strings.Fields(caps) {
 			if err := s.capability(c); err != nil {
@@ -250,7 +261,15 @@ func (s *wireSession) command(name string, args []string) func(io.Writer) error 
 	return sendString(body.String())
 }
 
-func (s *wireSession) fetch(r *repo, wants []string) error {
+func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary, followTags bool) error {
+	if len(r.shallow) > 0 || d.requested() {
+		if s.version == 2 && !s.feature("fetch", "shallow") || s.version != 2 && !s.supports("shallow") {
+			return errors.New("remote does not support shallow fetch")
+		}
+		if s.version != 2 && d.relative && !s.supports("deepen-relative") {
+			return errors.New("remote does not support relative deepening")
+		}
+	}
 	want, have := map[string]bool{}, map[string]bool{}
 	for _, id := range wants {
 		want[id] = true
@@ -268,6 +287,27 @@ func (s *wireSession) fetch(r *repo, wants []string) error {
 	for _, id := range keys(want) {
 		lines = append(lines, "want "+id)
 	}
+	for _, id := range keys(r.shallow) {
+		lines = append(lines, "shallow "+id)
+	}
+	if d.depth > 0 {
+		lines = append(lines, fmt.Sprintf("deepen %d", d.depth))
+		if d.relative && s.version == 2 {
+			lines = append(lines, "deepen-relative")
+		}
+	}
+	if d.since > 0 {
+		if s.version != 2 && !s.supports("deepen-since") {
+			return errors.New("server lacks deepen-since")
+		}
+		lines = append(lines, fmt.Sprintf("deepen-since %d", d.since))
+	}
+	for _, ref := range d.exclude {
+		if s.version != 2 && !s.supports("deepen-not") {
+			return errors.New("server lacks deepen-not")
+		}
+		lines = append(lines, "deepen-not "+ref)
+	}
 	firstHave := len(lines)
 	for _, id := range keys(have) {
 		lines = append(lines, "have "+id)
@@ -277,12 +317,23 @@ func (s *wireSession) fetch(r *repo, wants []string) error {
 		if !s.supports("fetch") {
 			return errors.New("server lacks protocol v2 fetch")
 		}
-		args := append([]string{"thin-pack", "ofs-delta", "no-progress"}, lines...)
+		args := []string{"thin-pack", "ofs-delta", "no-progress"}
+		if followTags {
+			args = append(args, "include-tag")
+		}
+		args = append(args, lines...)
 		return s.exchange(s.command("fetch", args), func(src io.Reader) error {
-			// With 'done' and no shallow/filter options the only section is packfile.
 			header, err := nextPacket(src)
 			if err != nil {
 				return err
+			}
+			if strings.TrimSuffix(string(header), "\n") == "shallow-info" {
+				if err = b.readChanges(src, r.shallow, delimiterPacket); err != nil {
+					return err
+				}
+				if header, err = nextPacket(src); err != nil {
+					return err
+				}
 			}
 			if strings.TrimSuffix(string(header), "\n") != "packfile" {
 				return errProtocol
@@ -291,19 +342,37 @@ func (s *wireSession) fetch(r *repo, wants []string) error {
 			return err
 		}, true)
 	}
-	for _, cap := range []string{"ofs-delta", "thin-pack", "no-progress", "side-band-64k"} {
-		if s.supports(cap) {
+	for _, cap := range []string{"ofs-delta", "thin-pack", "no-progress", "side-band-64k", "include-tag"} {
+		if s.supports(cap) && (cap != "include-tag" || followTags) {
 			lines[0] += " " + cap
 		}
 	}
-	var body strings.Builder
-	for i, line := range lines {
-		if i == firstHave {
-			body.WriteString("0000")
-		}
-		body.WriteString(packet(line + "\n"))
+	if d.relative {
+		lines[0] += " deepen-relative"
 	}
-	return s.exchange(sendString(body.String()), func(src io.Reader) error {
+	var request, negotiation strings.Builder
+	for _, line := range lines[:firstHave] {
+		request.WriteString(packet(line + "\n"))
+	}
+	request.WriteString("0000")
+	for _, line := range lines[firstHave:] {
+		negotiation.WriteString(packet(line + "\n"))
+	}
+	// A stateful server answers the depth request before reading haves.
+	// HTTP carries both phases of this one-round negotiation in one RPC.
+	prefix := request.String()
+	if d.requested() && s.stream != nil {
+		if err = s.exchange(sendString(prefix), func(src io.Reader) error { return b.readChanges(src, r.shallow, flushPacket) }, false); err != nil {
+			return err
+		}
+		prefix = ""
+	}
+	return s.exchange(sendString(prefix+negotiation.String()), func(src io.Reader) error {
+		if d.requested() && s.http != nil {
+			if err := b.readChanges(src, r.shallow, flushPacket); err != nil {
+				return err
+			}
+		}
 		ack, err := nextPacket(src)
 		if err != nil {
 			return err
@@ -320,14 +389,17 @@ func (s *wireSession) fetch(r *repo, wants []string) error {
 	}, true)
 }
 
-func (s *wireSession) push(r *repo, ref, old, tip string, ids []string) error {
-	if old == "" {
-		old = zeroID
-	}
+func (s *wireSession) push(r *repo, updates []refUpdate, ids []string, atomic bool) error {
 	if !s.supports("report-status") {
 		return errors.New("server does not support push status reports")
 	}
 	caps := "report-status"
+	if atomic || len(updates) > 1 {
+		if !s.supports("atomic") {
+			return errors.New("server lacks atomic push support")
+		}
+		caps += " atomic"
+	}
 	opt := standardPack()
 	opt.ofs = s.supports("ofs-delta")
 	if opt.ofs {
@@ -336,13 +408,34 @@ func (s *wireSession) push(r *repo, ref, old, tip string, ids []string) error {
 	if s.supports("side-band-64k") {
 		caps += " side-band-64k"
 	}
-	cmd := old + " " + tip + " " + ref + "\x00" + caps + "\n"
-	if len(cmd) > maxPacket-4 {
-		return errProtocol
+	var req strings.Builder
+	for _, id := range keys(r.shallow) {
+		req.WriteString(packet("shallow " + id + "\n"))
 	}
+	var refs []string
+	pack := false
+	for i, u := range updates {
+		if u.tip == "" && !s.supports("delete-refs") {
+			return errors.New("server does not support ref deletion")
+		}
+		cmd := logID(u.old) + " " + logID(u.tip) + " " + u.ref
+		if i == 0 {
+			cmd += "\x00" + caps
+		}
+		if len(cmd) > maxPacket-5 || req.Len()+len(cmd)+9 > maxControlBytes {
+			return errProtocol
+		}
+		req.WriteString(packet(cmd + "\n"))
+		refs = append(refs, u.ref)
+		pack = pack || u.tip != ""
+	}
+	req.WriteString("0000")
 	return s.exchange(func(dst io.Writer) error {
-		if _, err := io.WriteString(dst, packet(cmd)+"0000"); err != nil {
+		if _, err := io.WriteString(dst, req.String()); err != nil {
 			return err
+		}
+		if !pack {
+			return nil
 		}
 		_, err := r.writePack(dst, ids, opt, nil)
 		return err
@@ -350,35 +443,50 @@ func (s *wireSession) push(r *repo, ref, old, tip string, ids []string) error {
 		if s.supports("side-band-64k") {
 			src = &bandReader{src: src}
 		}
-		return pushReport(src, ref)
+		return pushReport(src, refs...)
 	}, true)
 }
 
-func pushReport(src io.Reader, ref string) error {
-	// Both the unpacker and the requested ref must explicitly succeed.
+func pushReport(src io.Reader, refs ...string) error {
 	data, err := readControl(src)
 	if err != nil {
 		return err
 	}
+	pending := map[string]bool{}
+	for _, ref := range refs {
+		pending[ref] = true
+	}
 	b := bytes.NewReader(data)
-	count := 0
+	unpacked := false
 	err = readLines(b, func(line string) error {
-		count++
-		switch {
-		case count == 1 && line == "unpack ok", count == 2 && line == "ok "+ref:
+		if !unpacked {
+			if line != "unpack ok" {
+				return errors.New("remote failed to unpack objects")
+			}
+			unpacked = true
 			return nil
-		case strings.HasPrefix(line, "ng "+ref+" "):
-			return fmt.Errorf("push rejected for %s", ref)
-		case strings.HasPrefix(line, "unpack "):
-			return errors.New("remote failed to unpack objects")
-		default:
+		}
+		status, rest, ok := strings.Cut(line, " ")
+		if !ok {
 			return errProtocol
 		}
+		if status == "ng" {
+			name, _, _ := strings.Cut(rest, " ")
+			if !pending[name] {
+				return errProtocol
+			}
+			return fmt.Errorf("push rejected for %s", name)
+		}
+		if status != "ok" || !pending[rest] {
+			return errProtocol
+		}
+		delete(pending, rest)
+		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if count != 2 || b.Len() != 0 {
+	if !unpacked || len(pending) != 0 || b.Len() != 0 {
 		return errors.New("incomplete push status")
 	}
 	return nil

@@ -413,12 +413,30 @@ func (r *repo) publish(t *transaction) error {
 // removed a previously unpublished commit since the crash. Refuse to roll
 // forward to a missing target, but still permit a rollback.
 func (r *repo) verifyRecoveryObjects(t *transaction) error {
+	view := *r
 	var ids []string
 	for _, c := range t.Changes {
+		if !c.Work && c.Name == "shallow" {
+			b, err := parseBoundary(c.After.data)
+			if err != nil {
+				return err
+			}
+			view.shallow = b
+			if err = view.checkBoundary(b); err != nil {
+				return err
+			}
+		}
 		if c.Work || c.After.Hash == "" {
 			continue
 		}
 		switch {
+		case c.Name == "FETCH_HEAD":
+			for _, row := range strings.Split(strings.TrimSuffix(string(c.After.data), "\n"), "\n") {
+				if row != "" {
+					id, _, _ := strings.Cut(row, "\t")
+					ids = append(ids, id)
+				}
+			}
 		case c.Name == "index":
 			idx, err := r.decodeIndex(c.After.data)
 			if err != nil {
@@ -439,7 +457,7 @@ func (r *repo) verifyRecoveryObjects(t *transaction) error {
 			ids = append(ids, strings.Fields(value)...)
 		}
 	}
-	if _, err := r.reachable(ids, nil); err != nil {
+	if _, err := view.reachable(ids, nil); err != nil {
 		return fmt.Errorf("cannot resume with missing or invalid objects: %w", err)
 	}
 	return nil

@@ -23,7 +23,10 @@
 | [pack_write.go](../internal/vcs/pack_write.go)、[pack_receive.go](../internal/vcs/pack_receive.go)、[pack_install.go](../internal/vcs/pack_install.go) | 流式生成、接收、薄包补齐、临时文件与发布 |
 | [pack_cmd.go](../internal/vcs/pack_cmd.go)、[maintenance.go](../internal/vcs/maintenance.go) | 对象库命令、增量与全量打包、预演和清理 |
 | [object_inventory.go](../internal/vcs/object_inventory.go)、[cruft.go](../internal/vcs/cruft.go) | 对象清单、可达性起点、维护保护和不可达对象时间戳 |
-| [remote.go](../internal/vcs/remote.go) | 对象遍历、本地传输、克隆、推送与拉取 |
+| [remote.go](../internal/vcs/remote.go)、[remote_admin.go](../internal/vcs/remote_admin.go) | 本地传输、克隆、远端配置、默认分支和上游 |
+| [refspec.go](../internal/vcs/refspec.go)、[fetch.go](../internal/vcs/fetch.go) | 引用匹配、抓取计划、清理和打包引用删除 |
+| [push.go](../internal/vcs/push.go) | 推送计划、租约、批量接收和本地跟踪状态 |
+| [shallow.go](../internal/vcs/shallow.go) | 浅边界计算、加深、协议协商和差量对象选择 |
 | [endpoint.go](../internal/vcs/endpoint.go)、[ls_remote.go](../internal/vcs/ls_remote.go) | 远端地址、默认分支、引用和附注标签 |
 | [protocol.go](../internal/vcs/protocol.go)、[framing.go](../internal/vcs/framing.go) | Git v0 至 v2 协商、分包、多路复用和状态检查 |
 | [stream.go](../internal/vcs/stream.go)、[http.go](../internal/vcs/http.go) | SSH 与 git:// 连接、Smart HTTP 请求和重试 |
@@ -36,6 +39,6 @@
 
 **更新工作区。** 分支切换、快进和重放先准备目标快照。`transition` 核对索引及磁盘，`applyFiles` 根据目标属性转换文件并准备备份，最后执行索引与引用更新。写入错误触发回滚，进程退出后可通过 [recover](recovery.md) 完成或撤回同一份清单。
 
-**同步仓库。** `fetch` 解析远端引用，选择本地缺少的目标，按传输方式复制对象或解包。验证可达对象后移动跟踪引用。`pull` 进一步合并到当前分支。
+**同步仓库。** `fetch` 解析远端引用，选择本地缺少的目标，按传输方式复制对象或解包。验证后将远端跟踪引用、过期清理、浅边界和抓取记录纳入同一笔本地事务。`pull` 进一步合并到当前分支。
 
 [算法](algorithms.md) · [数据格式](data-formats.md) · [测试](testing.md)

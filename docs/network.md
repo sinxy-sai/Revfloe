@@ -89,7 +89,7 @@ revfloe -C central.git serve --port 9443 --tls-cert server.pem --tls-key server.
 
 ## 协议协商与故障排查
 
-读取默认请求 [Git 协议 v2](https://git-scm.com/docs/gitprotocol-v2) 的 `ls-refs` 和 `fetch`。SSH 通过 `GIT_PROTOCOL`、HTTP 通过 `Git-Protocol` 传递版本。旧服务可直接返回 v0 或 v1 公告。SSH 服务端未接受环境变量时通常会走 v0。推送使用 [receive-pack](https://git-scm.com/docs/gitprotocol-pack) 和 `report-status`。只允许单个同名分支的新建和快进，不支持强推、删除和任意 refspec。
+读取默认请求 [Git 协议 v2](https://git-scm.com/docs/gitprotocol-v2) 的 `ls-refs` 和 `fetch`。SSH 通过 `GIT_PROTOCOL`、HTTP 通过 `Git-Protocol` 传递版本。旧服务可直接返回 v0 或 v1 公告。SSH 服务端未接受环境变量时通常会走 v0。推送使用 [receive-pack](https://git-scm.com/docs/gitprotocol-pack) 和 `report-status`。分支和标签可用[多条 refspec](remotes.md)一起推送，多目标推送要求服务端支持 `atomic`。客户端会核对解包状态及每个目标的回报。Revfloe 的网络接收端默认拒绝删除和非快进更新。读取端支持浅边界、深度、相对加深、日期和排除引用。
 
 ```sh
 revfloe config protocol.version 0

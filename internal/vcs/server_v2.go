@@ -152,7 +152,14 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 	opt := standardPack()
 	opt.ofs = false
 	var done, tags bool
+	var depth depthNegotiation
 	for _, a := range args {
+		if found, err := depth.option(a); found {
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		switch a {
 		case "done":
 			done = true
@@ -198,41 +205,52 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 			return err
 		}
 	}
-	ids, err := r.sendObjects(wants, have)
+	if err := depth.negotiate(r, wants, dst, true); err != nil {
+		return err
+	}
+	ids, err := depth.objects(r, wants, have)
 	if err != nil {
 		return err
 	}
 	if tags {
-		// Include annotated tag chains pointing at objects in this response.
-		sent := map[string]bool{}
-		for _, id := range ids {
-			sent[id] = true
-		}
-		for _, name := range keys(refs) {
-			if !strings.HasPrefix(name, "refs/tags/") || sent[refs[name]] {
-				continue
-			}
-			peeled, err := r.peeledTag(refs[name])
-			if err != nil {
-				return err
-			}
-			if sent[peeled] {
-				for id := refs[name]; !sent[id]; {
-					o, err := r.read(id)
-					if err != nil {
-						return err
-					}
-					ids = append(ids, id)
-					sent[id] = true
-					id = field(o.data, "object")
-				}
-			}
+		ids, err = r.includeTags(refs, ids)
+		if err != nil {
+			return err
 		}
 	}
 	if _, err = io.WriteString(dst, packet("packfile\n")); err != nil {
 		return err
 	}
 	return r.writeBanded(dst, ids, opt)
+}
+
+func (r *repo) includeTags(refs map[string]string, ids []string) ([]string, error) {
+	// Include annotated tag chains pointing at objects in this response.
+	sent := map[string]bool{}
+	for _, id := range ids {
+		sent[id] = true
+	}
+	for _, name := range keys(refs) {
+		if !strings.HasPrefix(name, "refs/tags/") || sent[refs[name]] {
+			continue
+		}
+		peeled, err := r.peeledTag(refs[name])
+		if err != nil {
+			return nil, err
+		}
+		if sent[peeled] {
+			for id := refs[name]; !sent[id]; {
+				o, err := r.read(id)
+				if err != nil {
+					return nil, err
+				}
+				ids = append(ids, id)
+				sent[id] = true
+				id = field(o.data, "object")
+			}
+		}
+	}
+	return ids, nil
 }
 
 func (r *repo) writeBanded(dst io.Writer, ids []string, opt packOptions) error {

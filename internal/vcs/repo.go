@@ -18,6 +18,7 @@ const metadata = ".revfloe"
 var errNoRepo = errors.New("no Revfloe or Git repository")
 
 type repo struct {
+	shallow   boundary
 	pathRules *pathPolicy
 	settings  map[string]string
 	attr      *attributeSource
@@ -190,8 +191,11 @@ func discover(path string, walk, recovery bool) (*repo, error) {
 				r.bare = false
 				r.root = filepath.Dir(p)
 			}
-			if exists(r.file("shallow")) || exists(r.file("commondir")) {
-				return nil, errors.New("shallow and linked worktrees are not supported")
+			if exists(r.file("commondir")) {
+				return nil, errors.New("linked worktrees are not supported")
+			}
+			if err := r.loadShallow(); err != nil && !recovery {
+				return nil, err
 			}
 			return r, nil
 		}
@@ -343,7 +347,13 @@ func (r *repo) ref(name string) (string, error) {
 		path := r.file(name)
 		b, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) || isDir(path) {
+			if r.tx != nil && r.tx.packed != nil {
+				return r.tx.packed[name], nil
+			}
 			m, e := r.packedRefs()
+			if e == nil && r.tx != nil {
+				r.tx.packed = m
+			}
 			return m[name], e
 		}
 		if err != nil {

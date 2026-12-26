@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -68,6 +69,7 @@ type transaction struct {
 	Operation string
 	Changes   []*change
 	paths     map[string]*change
+	packed    map[string]string // cached original values, protected by the packed-refs watch
 }
 
 func (r *repo) txPath(name string, work bool) (string, error) {
@@ -84,7 +86,7 @@ func (r *repo) txPath(name string, work bool) (string, error) {
 		return r.work(name), nil
 	}
 	switch name {
-	case "HEAD", "index", "config", "packed-refs", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", replayFile, "REBASE_HEAD", "FETCH_HEAD":
+	case "HEAD", "index", "config", "packed-refs", "shallow", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", replayFile, "REBASE_HEAD", "FETCH_HEAD":
 	default:
 		ref := strings.TrimPrefix(name, "logs/")
 		if validRef(ref) != nil {
@@ -223,6 +225,14 @@ func (r *repo) mutate(op string, plan func() error) error {
 	}
 	if _, err = r.watch("packed-refs", false); err != nil {
 		return err
+	}
+	c, err := r.watch("shallow", false)
+	if err != nil {
+		return err
+	}
+	before, err := parseBoundary(c.Before.data)
+	if err != nil || !maps.Equal(before, r.shallow) {
+		return errors.New("shallow boundary changed, retry the operation")
 	}
 	err = plan()
 	var conflict mergeConflict

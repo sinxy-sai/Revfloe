@@ -7,16 +7,25 @@
 | 命令 | 作用 |
 | --- | --- |
 | `init [-b 分支] [目录]` | 创建工作仓库。`--git` 使用 .git，`--bare` 创建裸仓库 |
-| `clone [--git] [-b 分支] 源 [目录]` | 获取历史并检出指定分支，设置 origin |
+| `clone [--git] [-o 名称] [-b 分支或标签] 源 [目录]` | 默认远端为 origin。可用 `--single-branch`、`--no-single-branch` 和 `--no-tags` |
+| `clone --depth 数量 源 [目录]` | [浅克隆](remotes.md)，还可按 `--shallow-since 日期` 或 `--shallow-exclude 引用` 选取历史 |
 | `config 键 [值]` | 读取或设置用户身份、日志、索引、`protocol.version` 及[换行与路径配置](working-tree.md) |
 | `remote [-v]` | 列出远端及地址 |
 | `remote add 名称 地址`、`remote get-url [--push] 名称` | 添加远端或显示读取、推送地址 |
 | `remote set-url [--push] 名称 地址` | 修改默认地址或单独设置推送地址 |
-| `ls-remote [--symref] [--heads] [--tags] [--refs] [远端或地址]` | 查询引用，默认使用 origin。可直接给出地址，无需先克隆 |
+| `remote show [-n] 名称`、`remote update [-p] [名称...]` | 查看远端与过期项，或按远端逐个抓取 |
+| `remote rename 旧名 新名`、`remote remove 名称` | 迁移或删除本地远端配置、跟踪引用和关联日志 |
+| `remote set-branches [--add] 名称 分支...` | 替换或扩展抓取范围 |
+| `remote set-head 名称 分支` | 设置默认跟踪分支。用 `-a` 自动查询，`-d` 删除符号引用 |
+| `remote prune [--dry-run] 名称` | 预览或清理过期的跟踪引用 |
+| `ls-remote [--symref] [--heads] [--tags] [--refs] [远端或地址] [模式...]` | 查询引用。使用 `--exit-code` 时没有匹配项返回 2 |
 | `credential fill`、`approve`、`reject`、`capability` | [HTTPS 凭据协议](network.md)，fill 的标准输出可能包含密钥 |
-| `fetch [远端]` | 下载对象并更新远端跟踪引用 |
-| `pull [--ff-only] [远端 [分支]]` | 获取后合并，指定 --ff-only 时拒绝分叉 |
-| `push [-u] [远端 [分支]]` | 推送同名分支。-u 记录上游 |
+| `fetch [远端 [refspec...]]`、`fetch --all` | 按[引用映射](remotes.md)抓取。支持 `--refmap`、`--append`、`--no-write-fetch-head`、`--atomic` |
+| `fetch --prune [--prune-tags] [--dry-run] [远端]` | 清理过期引用，可加 `--tags` 或 `--no-tags` 控制标签抓取 |
+| `fetch --deepen 数量`、`fetch --unshallow` | 相对加深或补全。可重新指定绝对深度、日期和排除引用 |
+| `pull [--ff-only] [远端 [分支]]` | 抓取并合入当前分支，支持深度和清理选项 |
+| `push [-u] [--dry-run] [远端 [refspec...]]` | 推送分支或标签，`-u` 记录上游。支持 `--atomic`、`--all`、`--tags` 和 `--force-with-lease` |
+| `push --delete 远端 引用...` | 请求删除远端分支或标签 |
 | `serve [--port 端口] [--allow-push] [--tls-cert 文件 --tls-key 文件] [--auth]` | 在本机提供单个裸仓库，默认只读。令牌认证要求 TLS |
 | `upload-pack`、`receive-pack` | 在标准流中为授权调用方提供指定裸仓库的读取或写入，支持 --advertise-refs 和 --stateless-rpc |
 
@@ -46,7 +55,9 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 
 | 命令 | 作用 |
 | --- | --- |
-| `branch [名称 [起点]]`、`branch -d 名称` | 列出、创建或删除已合并的松散分支。--show-current 查看当前分支 |
+| `branch [名称 [起点]]`、`branch -d 名称` | 列出、创建或删除已合并的分支。--show-current 查看当前分支 |
+| `branch -r`、`branch -a`、`branch -rd 远端/分支` | 查看远端跟踪分支、所有分支或删除本地跟踪引用 |
+| `branch -u 远端/分支 [本地分支]`、`branch --unset-upstream` | 设置或取消分支上游 |
 | `switch 分支`、`switch -c 新分支 [起点]`、`switch --detach 修订` | 切换、创建或分离 HEAD。`switch -` 返回上次检出位置 |
 | `checkout 分支`、`checkout -b 新分支 [起点]` | 切换或创建分支 |
 | `checkout 修订 空目录` | 导出普通文件快照 |
@@ -99,7 +110,7 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `cat-file -p/-s/-t 对象` | 查看对象内容、大小或类型 |
 | `ls-files [-s] [-v] [-z] [路径...]` | 查看阶段与标志。`-u` 仅列冲突，`--resolve-undo` 查看解决记录，`--eol` 查看换行 |
 | `ls-tree [-r] 修订` | 查看目录树 |
-| `rev-parse 修订` | 解析 ID，也可通过 --git-dir、--show-toplevel 查询目录 |
+| `rev-parse 修订` | 解析 ID，也可通过 --git-dir、--show-toplevel 查询目录，--is-shallow-repository 检查浅仓库 |
 | `show-ref` | 列出引用和目标 ID |
 | `fsck [--full] [--no-reflogs]` | 检查 HEAD、引用、索引和引用日志的可达对象。`--full` 还校验所有普通松散对象和已索引的 Pack |
 

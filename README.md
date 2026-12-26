@@ -15,7 +15,7 @@
 
 Revfloe 可以直接打开普通的 Git SHA-1 仓库。在本地创建分支、提交和合并，联网后可通过 SSH 或 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和 Git 协议均由 Go 实现。SSH 使用系统 OpenSSH，HTTPS 可使用已有的 Git 凭据助手。
 
-**0.7.0-dev** 可以把修改合并到改名后的文件，查看冲突的三个版本，或用 `rebase -i` 整理提交。遇到冲突可以暂停、继续或中止。见[合并与变基指南](docs/merge-rebase.md)。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
+**0.8.0-dev** 支持按 refspec 选择分支和标签、批量推送、清理过期的跟踪引用，以及[浅克隆与增量加深](docs/remotes.md)。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
 
 ## 安装
 
@@ -38,6 +38,7 @@ revfloe --help
 | 创建默认的 `.revfloe` 仓库 | `revfloe init -b main project` |
 | 克隆一个项目 | `revfloe clone --git https://github.com/sinxy-sai/Revfloe.git demo` |
 | 通过 SSH 克隆 | `revfloe clone --git git@github.com:sinxy-sai/Revfloe.git demo` |
+| 先取最近的 10 层历史 | `revfloe clone --git --depth 10 https://github.com/sinxy-sai/Revfloe.git recent` |
 | 查看默认分支与远端引用 | `revfloe ls-remote --symref origin` |
 | 创建本地共享仓库 | `revfloe init --bare -b main central.git` |
 
@@ -66,6 +67,19 @@ revfloe show rescue:notes.txt
 ```
 
 `main` 现在指向第一次提交。`rescue` 指向第二次提交，磁盘和暂存区仍保留第二版内容。执行 `revfloe reset --soft rescue` 可以把 `main` 移回第二次提交。安装了 Git 时，还可以用 `git reflog` 和 `git fsck --strict` 交叉检查。
+
+## 选择需要同步的历史
+
+如果上一步创建了浅克隆 `recent`，可以先查看当前深度状态，再逐步取回较早的提交。
+
+```sh
+revfloe -C recent rev-parse --is-shallow-repository
+revfloe -C recent fetch --deepen 5
+revfloe -C recent branch -r
+revfloe -C recent remote prune --dry-run origin
+```
+
+需要完整历史时，在仍为浅仓库的副本中运行 `revfloe -C recent fetch --unshallow`。预演清理只列出本地已过期的跟踪引用。参阅[远端、refspec 和浅仓库](docs/remotes.md)。
 
 ## 检查跨平台差异
 
@@ -102,7 +116,7 @@ revfloe gc --dry-run
 
 ## 协作与兼容范围
 
-- 本地支持分支、标签、差异、重命名检测、三方合并、交互式线性变基、挑选提交和撤销。
+- 本地支持分支、标签、差异、重命名检测、[三方合并和交互式线性变基](docs/merge-rebase.md)、挑选提交和撤销。
 - `clone`、`fetch`、`pull` 和 `push` 可通过本地路径、`file://`、SSH 和 [Git Smart HTTP](docs/network.md) 使用。另支持只读 `git://`。`serve` 默认仅在本机提供只读服务，可选 TLS 和令牌认证。
 - 当前支持 SHA-1 仓库、松散对象和 Git 打包对象。Git 的拆分索引和稀疏索引在 Revfloe 首次改写时会展开为[独立索引](docs/index-and-staging.md)。SHA-256 仓库、子模块、LFS、链接工作树和外部属性过滤器尚未支持。
 

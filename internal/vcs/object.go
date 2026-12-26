@@ -186,6 +186,27 @@ func (r *repo) resolve(name string) (string, error) {
 	if strings.HasPrefix(name, ":") {
 		return r.stageID(name)
 	}
+	for _, suffix := range []string{"@{u}", "@{upstream}"} {
+		if branch, ok := strings.CutSuffix(name, suffix); ok {
+			target, err := r.upstreamRef(branch)
+			if err != nil {
+				return "", err
+			}
+			name = target
+			break
+		}
+	}
+	if name == "FETCH_HEAD" {
+		data, err := os.ReadFile(r.file(name))
+		if err != nil {
+			return "", err
+		}
+		id, _, _ := strings.Cut(string(data), "\t")
+		if !validOID(id) {
+			return "", errors.New("invalid FETCH_HEAD")
+		}
+		return id, nil
+	}
 	if strings.HasSuffix(name, "}") && strings.Contains(name, "@{") {
 		return r.resolveLog(name)
 	}
@@ -247,6 +268,11 @@ func (r *repo) resolve(name string) (string, error) {
 			return "", err
 		}
 		if id != "" {
+			return id, nil
+		}
+	}
+	if candidate := trackingPrefix(name) + "HEAD"; validRef(candidate) == nil {
+		if id, e := r.ref(candidate); e == nil && id != "" {
 			return id, nil
 		}
 	}
@@ -344,7 +370,11 @@ func (r *repo) getCommit(id string) (commit, error) {
 	if err != nil {
 		return commit{}, err
 	}
-	return decodeCommit(o)
+	c, err := decodeCommit(o)
+	if r.shallow[id] {
+		c.parents = nil
+	}
+	return c, err
 }
 
 func decodeTree(data []byte) (snapshot, error) {

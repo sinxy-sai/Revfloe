@@ -27,6 +27,9 @@ func (r *repo) roots(logs, operationState bool) ([]string, error) {
 		}
 	}
 	add(head)
+	for id := range r.shallow {
+		add(id)
+	}
 	for name, id := range refs {
 		add(id)
 		if key, ok := strings.CutPrefix(name, "refs/replace/"); ok && validOID(key) {

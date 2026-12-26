@@ -86,7 +86,9 @@ func (r *repo) uploadRequest(src io.Reader, dst io.Writer, stateful bool) error 
 	have := map[string]bool{}
 	var reply strings.Builder
 	var common string
-	var negotiating, detailed, sideband bool
+	var depth depthNegotiation
+	haveBatch := false
+	var negotiating, detailed, sideband, tags bool
 	opt := standardPack()
 	opt.ofs = false
 	src = io.LimitReader(src, maxControlBytes+1)
@@ -94,6 +96,9 @@ func (r *repo) uploadRequest(src io.Reader, dst io.Writer, stateful bool) error 
 		row, err := nextPacket(src)
 		if err != nil {
 			if !stateful && err == io.EOF && negotiating {
+				if depth.requested() && !haveBatch {
+					return nil
+				}
 				_, err = io.WriteString(dst, reply.String()+packet("NAK\n"))
 			}
 			return err
@@ -106,6 +111,9 @@ func (r *repo) uploadRequest(src io.Reader, dst io.Writer, stateful bool) error 
 				return errProtocol
 			}
 			if !negotiating {
+				if err := depth.negotiate(r, wants, dst, false); err != nil {
+					return err
+				}
 				negotiating = true
 				continue
 			}
@@ -115,6 +123,14 @@ func (r *repo) uploadRequest(src io.Reader, dst io.Writer, stateful bool) error 
 			}
 			reply.Reset()
 			continue
+		}
+		if !negotiating {
+			if found, err := depth.option(strings.TrimSuffix(string(row), "\n")); found {
+				if err != nil {
+					return err
+				}
+				continue
+			}
 		}
 		fields := strings.Fields(string(row))
 		if len(fields) == 1 && fields[0] == "done" && negotiating {
@@ -133,11 +149,16 @@ func (r *repo) uploadRequest(src io.Reader, dst io.Writer, stateful bool) error 
 					sideband = true
 				case "ofs-delta":
 					opt.ofs = true
+				case "include-tag":
+					tags = true
+				case "deepen-relative":
+					depth.relative = true
 				case "multi_ack_detailed":
 					detailed = true
 				}
 			}
 		case fields[0] == "have" && negotiating && len(fields) == 2:
+			haveBatch = true
 			if _, err := r.getCommit(id); err == nil && !have[id] {
 				have[id] = true
 				common = id
@@ -154,9 +175,15 @@ func (r *repo) uploadRequest(src io.Reader, dst io.Writer, stateful bool) error 
 	} else {
 		reply.WriteString(packet("NAK\n"))
 	}
-	ids, err := r.sendObjects(wants, have)
+	ids, err := depth.objects(r, wants, have)
 	if err != nil {
 		return err
+	}
+	if tags {
+		ids, err = r.includeTags(refs, ids)
+		if err != nil {
+			return err
+		}
 	}
 	if _, err = io.WriteString(dst, reply.String()); err != nil {
 		return err

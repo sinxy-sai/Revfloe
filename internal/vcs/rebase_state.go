@@ -254,6 +254,9 @@ func (r *repo) amend(message string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if r.shallow[tip] {
+		return errors.New("deepen history before amending a shallow boundary")
+	}
 	c, err := r.getCommit(tip)
 	if err != nil {
 		return err

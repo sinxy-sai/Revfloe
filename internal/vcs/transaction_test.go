@@ -34,6 +34,8 @@ func TestTransactionCrashProcess(t *testing.T) {
 		}
 	}
 	switch os.Getenv("REVFLOE_TEST_ACTION") {
+	case "deepen":
+		_, err = r.fetch("origin", nil, options{"--deepen": "2"}, io.Discard)
 	case "rebase":
 		err = r.mutate("rebase", func() error { return r.rebase([]string{"main"}, nil, io.Discard) })
 	case "reset":

@@ -7,6 +7,7 @@ project/
 ├── .revfloe/
 │   ├── HEAD
 │   ├── config
+│   ├── shallow
 │   ├── index
 │   ├── objects/
 │   │   ├── 01/...
@@ -28,7 +29,9 @@ project/
 | 文件 | 用途 |
 | --- | --- |
 | `HEAD` | 当前分支名或分离提交 |
-| `FETCH_HEAD` | 获取时写入的引用更新 |
+| `FETCH_HEAD` | 最近抓取的对象 ID、合并标志和来源引用 |
+| `shallow` | [浅仓库](remotes.md)的边界提交 ID，每行一个。补全全部边界后移除 |
+| `refs/remotes/origin/HEAD` | 指向默认远端跟踪分支的符号引用 |
 | `ORIG_HEAD` | 移动分支的重置、合并或变基前的提交 |
 | `MERGE_HEAD`、`MERGE_MSG` | 合并暂停时另一端的提交和默认消息 |
 | `REVFLOE_MERGE` | 取消合并时核对原始 HEAD 和受影响的路径 |

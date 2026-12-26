@@ -1,0 +1,346 @@
+package vcs
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+type refUpdate struct {
+	src, ref, old, tip string
+	force              bool
+}
+
+func pushDestination(ref string) bool {
+	return validRef(ref) == nil && !unsafeText(ref) &&
+		(strings.HasPrefix(ref, headsPrefix) || strings.HasPrefix(ref, tagsPrefix))
+}
+
+// A lease is an additional precondition, even for an otherwise valid
+// fast-forward. The receive command also carries the advertised old ID.
+func (r *repo) checkLease(name string, u refUpdate, lease string) (bool, error) {
+	branch, expected, explicit := strings.Cut(lease, ":")
+	if branch != "" {
+		ref, err := qualify(branch, nil)
+		if err != nil || !pushDestination(ref) {
+			return false, errors.New("invalid lease ref")
+		}
+		if ref != u.ref {
+			return false, nil
+		}
+	}
+	if explicit {
+		if expected != "" && !validOID(expected) {
+			id, err := r.resolve(expected)
+			if err != nil {
+				return false, err
+			}
+			expected = id
+		}
+	} else {
+		ref, err := r.trackingRef(name, u.ref)
+		if err != nil {
+			return false, err
+		}
+		if !strings.HasPrefix(ref, remotesPrefix) {
+			return false, errors.New("lease requires a remote-tracking ref")
+		}
+		expected, err = r.ref(ref)
+		if err != nil {
+			return false, err
+		}
+	}
+	if expected != u.old {
+		return false, fmt.Errorf("stale lease for %s", u.ref)
+	}
+	return true, nil
+}
+
+func (r *repo) planPush(name, active string, raw []string, opt options, a *advertisement) ([]refUpdate, error) {
+	local, err := r.refs()
+	if err != nil {
+		return nil, err
+	}
+	all, tags := opt.has("--all") || opt.has("--branches"), opt.has("--tags")
+	del := opt.has("--delete") || opt.has("-d")
+	if del && (all || tags || len(raw) == 0) || all && (tags || len(raw) > 0) {
+		return nil, errors.New("incompatible push arguments")
+	}
+	if del {
+		for i, dst := range raw {
+			if strings.ContainsAny(dst, ":*^+") {
+				return nil, errors.New("expected a remote ref to delete")
+			}
+			dst, err = qualify(dst, a.refs)
+			if err != nil {
+				return nil, err
+			}
+			raw[i] = ":" + dst
+		}
+	}
+	if all {
+		raw = append(raw, headsPrefix+"*:"+headsPrefix+"*")
+	}
+	if tags {
+		raw = append(raw, tagsPrefix+"*:"+tagsPrefix+"*")
+	}
+	if len(raw) == 0 {
+		raw, err = r.remoteValues(name, "push")
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) == 0 {
+			if active == "HEAD" {
+				return nil, errors.New("specify HEAD:<destination> for a detached checkout")
+			}
+			dst := headsPrefix + active
+			if r.config(branchSection(active), "remote") == name {
+				if merge := r.config(branchSection(active), "merge"); strings.HasPrefix(merge, headsPrefix) {
+					dst = merge
+				}
+			}
+			raw = []string{headsPrefix + active + ":" + dst}
+		}
+	}
+	specs, err := parseSpecs(raw, true, local)
+	if err != nil {
+		return nil, err
+	}
+	byRef := map[string]refUpdate{}
+	for _, s := range specs {
+		candidates := []string{s.src}
+		if strings.Contains(s.src, "*") {
+			candidates = keys(local)
+		}
+		for _, src := range candidates {
+			dst, ok := mapPattern(src, s.src, s.dst)
+			if !ok {
+				continue
+			}
+			if !pushDestination(dst) {
+				return nil, errors.New("push destination must be a branch or tag")
+			}
+			if _, ok := byRef[dst]; ok {
+				return nil, fmt.Errorf("duplicate push destination %s", dst)
+			}
+			u := refUpdate{src: src, ref: dst, old: a.refs[dst], force: s.force || opt.has("--force") || opt.has("-f")}
+			if src == "" {
+				if u.old == "" {
+					return nil, fmt.Errorf("no such remote ref: %s", dst)
+				}
+			} else {
+				if src == "HEAD" && active != "HEAD" {
+					u.src = headsPrefix + active
+				}
+				u.tip, err = r.resolve(src)
+				if err != nil {
+					return nil, err
+				}
+				if strings.HasPrefix(dst, headsPrefix) {
+					if _, err = r.getCommit(u.tip); err != nil {
+						return nil, err
+					}
+				}
+			}
+			if opt.has("--force-with-lease") {
+				leased, err := r.checkLease(name, u, opt["--force-with-lease"])
+				if err != nil {
+					return nil, err
+				}
+				u.force = u.force || leased
+			}
+			if u.tip != "" && u.old != "" && u.tip != u.old && !u.force {
+				if strings.HasPrefix(dst, tagsPrefix) {
+					return nil, fmt.Errorf("tag already exists: %s", dst)
+				}
+				if ff, err := r.fastForward(u.old, u.tip); err != nil || !ff {
+					return nil, fmt.Errorf("non-fast-forward: %s", dst)
+				}
+			}
+			byRef[dst] = u
+		}
+	}
+	var updates []refUpdate
+	for _, ref := range keys(byRef) {
+		updates = append(updates, byRef[ref])
+	}
+	return updates, nil
+}
+
+// The same transactional checks apply to a local push and a receive-pack
+// batch. Network services retain their default fast-forward-only policy.
+func (r *repo) receiveUpdates(updates []refUpdate, network bool) error {
+	active, _, err := r.head()
+	if err != nil {
+		return err
+	}
+	deletes := map[string]string{}
+	var tips []string
+	denyDelete := r.boolean("receive", "denydeletes", network)
+	denyForced := r.boolean("receive", "denynonfastforwards", network)
+	for _, u := range updates {
+		if !pushDestination(u.ref) {
+			return errProtocol
+		}
+		if u.ref == active && (!r.bare || u.tip == "") {
+			return errors.New("cannot update a checked-out branch or delete the default branch")
+		}
+		if u.tip == "" {
+			if denyDelete {
+				return errors.New("remote denies deletions")
+			}
+			deletes[u.ref] = u.old
+			continue
+		}
+		if strings.HasPrefix(u.ref, headsPrefix) {
+			if _, err = r.getCommit(u.tip); err != nil {
+				return err
+			}
+			if u.old != "" && (denyForced || !network && !u.force) {
+				ff, err := r.fastForward(u.old, u.tip)
+				if err != nil || !ff {
+					return errors.New("non-fast-forward update denied")
+				}
+			}
+		} else if u.old != "" && (denyForced || !network && !u.force) {
+			return errors.New("tag update denied")
+		}
+		tips = append(tips, u.tip)
+		if err = r.update(u.ref, u.old, u.tip, "push: "+u.ref); err != nil {
+			return err
+		}
+	}
+	if _, err = r.reachable(tips, nil); err != nil {
+		return err
+	}
+	return r.deleteRefs(deletes)
+}
+
+func (r *repo) recordPush(name string, updates []refUpdate, setUpstream bool) error {
+	specs, err := r.fetchSpecs(name)
+	if err != nil {
+		return err
+	}
+	deletes := map[string]string{}
+	upstreams := map[string]string{}
+	for _, u := range updates {
+		for _, m := range specs.mappings(u.ref) {
+			if !strings.HasPrefix(m.dst, remotesPrefix) || strings.HasSuffix(m.dst, "/HEAD") {
+				continue
+			}
+			old, err := r.ref(m.dst)
+			if err != nil {
+				return err
+			}
+			if old == u.tip {
+				continue
+			}
+			if u.tip == "" {
+				deletes[m.dst] = old
+				continue
+			}
+			if err := r.update(m.dst, old, u.tip, "update by push"); err != nil {
+				return err
+			}
+		}
+		if setUpstream && u.tip != "" && strings.HasPrefix(u.src, headsPrefix) && strings.HasPrefix(u.ref, headsPrefix) {
+			upstreams[branchSection(strings.TrimPrefix(u.src, headsPrefix))] = u.ref
+		}
+	}
+	if err := r.deleteRefs(deletes); err != nil {
+		return err
+	}
+	if len(upstreams) > 0 {
+		var tail strings.Builder
+		for _, sec := range keys(upstreams) {
+			fmt.Fprintf(&tail, "[%s]\n\tremote = %s\n\tmerge = %s\n", sec, name, upstreams[sec])
+		}
+		return r.editConfig(func(sec, k, v, row string) string {
+			if upstreams[sec] != "" && (k == "remote" || k == "merge") {
+				return ""
+			}
+			return row
+		}, tail.String())
+	}
+	return nil
+}
+
+func (r *repo) push(remote, active string, raw []string, opt options, w io.Writer) error {
+	a, err := r.advertiseRemote(remote, true)
+	if err != nil {
+		return err
+	}
+	defer a.close()
+	updates, err := r.planPush(remote, active, raw, opt, a)
+	if err != nil {
+		return err
+	}
+	var changed []refUpdate
+	var tips []string
+	upstream := opt.has("-u") || opt.has("--set-upstream")
+	for _, u := range updates {
+		if upstream && strings.ContainsAny(u.src+u.ref, "\"[]#;") {
+			return errors.New("invalid upstream configuration")
+		}
+		if u.old == u.tip {
+			continue
+		}
+		if a.local != nil && u.ref == a.head && (!a.local.bare || u.tip == "") {
+			return errors.New("cannot push to the checked-out branch")
+		}
+		changed = append(changed, u)
+		if u.tip != "" {
+			tips = append(tips, u.tip)
+		}
+	}
+	dry := opt.has("-n") || opt.has("--dry-run")
+	if dry || len(changed) == 0 {
+		if err = a.finish(); err != nil {
+			return err
+		}
+	} else if a.local != nil {
+		err = a.local.mutate("receive-pack", func() error {
+			if err := transfer(r, a.local, tips); err != nil {
+				return err
+			}
+			return a.local.receiveUpdates(changed, false)
+		})
+	} else {
+		common := map[string]bool{}
+		for _, id := range a.refs {
+			if common[id] {
+				continue
+			}
+			found, e := r.hasObject(id)
+			if e != nil {
+				return e
+			}
+			if found {
+				common[id] = true
+			}
+		}
+		ids, e := r.sendObjects(tips, common)
+		if e != nil {
+			return e
+		}
+		err = a.peer.push(r, changed, ids, opt.has("--atomic"))
+	}
+	if err != nil {
+		return err
+	}
+	if !dry {
+		err = r.mutate("push", func() error { return r.recordPush(remote, updates, upstream) })
+		if err != nil {
+			return fmt.Errorf("remote accepted push, local tracking failed: %w", err)
+		}
+	}
+	for _, u := range updates {
+		src := "[deleted]"
+		if u.tip != "" {
+			src = u.tip[:7]
+		}
+		fmt.Fprintf(w, "%s -> %s/%s\n", src, remote, strings.TrimPrefix(u.ref, headsPrefix))
+	}
+	return nil
+}

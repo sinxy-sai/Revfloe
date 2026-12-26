@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,7 @@ func TestSmartHTTP(t *testing.T) {
 		}
 		cmd := exec.Command(gitExe, append(args, bare)...)
 		cmd.Dir = tmp
+		cmd.Env = append(os.Environ(), "GIT_PROTOCOL="+req.Header.Get("Git-Protocol"))
 		if !advert {
 			cmd.Stdin = req.Body
 		}
@@ -67,6 +69,18 @@ func TestSmartHTTP(t *testing.T) {
 	runAt(t, a, "push", "-u", "origin", "main")
 	initial := git(t, bare, "rev-parse", "main")
 	git(t, bare, "gc", "--prune=now")
+	for _, protocol := range []string{"0", "1", "2"} {
+		t.Run("depth"+protocol, func(t *testing.T) {
+			save(t, tmp, ".gitconfig", "[protocol]\nversion="+protocol+"\n")
+			dst := filepath.Join(tmp, "depth"+protocol)
+			runAt(t, tmp, "clone", "--git", "--depth=1", location, dst)
+			checkDepth(t, dst, 1, true)
+			runAt(t, dst, "fetch", "--deepen=1")
+			checkDepth(t, dst, 2, true)
+			runAt(t, dst, "fetch", "--unshallow")
+			checkDepth(t, dst, 4, false)
+		})
+	}
 	runAt(t, tmp, "clone", location, b)
 	equal(t, runAt(t, b, "rev-parse", "HEAD"), initial)
 	equal(t, contents(t, b, "file"), contents(t, a, "file"))

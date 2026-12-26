@@ -162,16 +162,16 @@ func (r *repo) publicRefs(includeHEAD bool) (map[string]string, string, error) {
 
 func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
 	if wireVersion == 2 {
-		return []byte(packet("version 2\n") + packet("agent=Revfloe/"+version+"\n") + packet("ls-refs=unborn\n") + packet("fetch\n") + packet("object-format=sha1\n") + "0000"), nil
+		return []byte(packet("version 2\n") + packet("agent=Revfloe/"+version+"\n") + packet("ls-refs=unborn\n") + packet("fetch=shallow\n") + packet("object-format=sha1\n") + "0000"), nil
 	}
 	upload := service == "git-upload-pack"
 	refs, head, err := r.publicRefs(upload)
 	if err != nil {
 		return nil, err
 	}
-	caps := "report-status ofs-delta"
+	caps := "report-status ofs-delta atomic delete-refs"
 	if upload {
-		caps = "multi_ack_detailed ofs-delta side-band-64k no-progress"
+		caps = "multi_ack_detailed ofs-delta side-band-64k no-progress include-tag shallow deepen-relative deepen-since deepen-not"
 		if head != "HEAD" {
 			caps += " symref=HEAD:" + head
 		}
@@ -199,6 +199,9 @@ func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
 			}
 		}
 	}
+	for _, id := range keys(r.shallow) {
+		out.WriteString(packet("shallow " + id + "\n"))
+	}
 	out.WriteString("0000")
 	return []byte(out.String()), nil
 }
@@ -207,57 +210,75 @@ func (r *repo) uploadTo(body []byte, dst io.Writer) error {
 	return r.uploadRequest(bytes.NewReader(body), dst, false)
 }
 
-// Receive one branch per request. Refuse deletes, force pushes, and updates
-// whose old ID no longer matches the advertised value.
-func (r *repo) receiveFrom(body io.Reader) ([]byte, error) {
-	return r.receiveRequest(body, true)
-}
+// Parse the complete command list before touching any reference. Every
+// successful command is reported only after the batch has been published.
+func (r *repo) receiveFrom(body io.Reader) ([]byte, error) { return r.receiveRequest(body, true) }
 func (r *repo) receiveRequest(body io.Reader, requireEOF bool) ([]byte, error) {
-	line, err := nextPacket(body)
-	if err != nil {
-		return nil, err
-	}
-	command, _, _ := strings.Cut(strings.TrimSuffix(string(line), "\n"), "\x00")
-	fields := strings.Fields(command)
-	if len(fields) != 3 || !validOID(fields[0]) || !validOID(fields[1]) {
-		return nil, errPack
-	}
-	old, tip, ref := fields[0], fields[1], fields[2]
-	if !strings.HasPrefix(ref, "refs/heads/") || validRef(ref) != nil || tip == zeroID {
-		return nil, errPack
-	}
-	if old == zeroID {
-		old = ""
-	}
-	flush, err := nextPacket(body)
-	if err != nil || flush != nil {
-		return nil, errPack
-	}
-	report := func(msg string) ([]byte, error) {
-		return []byte(packet("unpack ok\n") + packet(msg+"\n") + "0000"), nil
-	}
-	status := "ok " + ref
-	err = r.mutate("receive-pack", func() error {
-		if _, err := r.consumePack(body, requireEOF); err != nil {
-			return err
-		}
-		ok, err := r.fastForward(old, tip)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			status = "ng " + ref + " non-fast-forward"
+	var updates []refUpdate
+	seen := map[string]bool{}
+	pack := false
+	err := readLines(body, func(line string) error {
+		if id, ok := strings.CutPrefix(line, "shallow "); ok && len(updates) == 0 {
+			if !validOID(id) || id == zeroID {
+				return errProtocol
+			}
 			return nil
 		}
-		if _, err = r.reachable([]string{tip}, nil); err != nil {
-			return err
+		command, _, caps := strings.Cut(line, "\x00")
+		if caps && len(updates) > 0 {
+			return errProtocol
 		}
-		return r.update(ref, old, tip, "push: "+ref)
+		fields := strings.Split(command, " ")
+		if len(fields) != 3 || !validOID(fields[0]) || !validOID(fields[1]) || !pushDestination(fields[2]) || seen[fields[2]] {
+			return errProtocol
+		}
+		u := refUpdate{old: fields[0], tip: fields[1], ref: fields[2]}
+		if u.old == zeroID {
+			u.old = ""
+		}
+		if u.tip == zeroID {
+			u.tip = ""
+		}
+		if u.tip == "" && u.old == "" {
+			return errProtocol
+		}
+		seen[u.ref] = true
+		pack = pack || u.tip != ""
+		updates = append(updates, u)
+		return nil
 	})
-	if err != nil {
+	if err != nil || len(updates) == 0 {
+		return nil, errProtocol
+	}
+	if !pack && requireEOF {
+		if err = responseTail(body, false); err != nil {
+			return nil, err
+		}
+	}
+	unpacked := false
+	err = r.mutate("receive-pack", func() error {
+		if pack {
+			if _, err := r.consumePack(body, requireEOF); err != nil {
+				return err
+			}
+		}
+		unpacked = true
+		return r.receiveUpdates(updates, true)
+	})
+	if !unpacked {
 		return nil, err
 	}
-	return report(status)
+	var reply strings.Builder
+	reply.WriteString(packet("unpack ok\n"))
+	for _, u := range updates {
+		status := "ok " + u.ref
+		if err != nil {
+			status = "ng " + u.ref + " atomic update rejected"
+		}
+		reply.WriteString(packet(status + "\n"))
+	}
+	reply.WriteString("0000")
+	return []byte(reply.String()), nil
 }
 
 type uploadResponse struct {

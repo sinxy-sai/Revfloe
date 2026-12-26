@@ -25,8 +25,10 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 | [属性和转换](attributes.md) | 核对 `git check-attr`、`git ls-files --eol`、`git hash-object` 以及检出后的文件字节 |
 | [打包对象](https://git-scm.com/docs/gitformat-pack) | 双方轮流打包和检验，覆盖 v2 包索引、偏移和 ID 差分、薄包补齐和 cruft 时间戳 |
 | [Smart HTTP](https://git-scm.com/docs/gitprotocol-http) | Revfloe 客户端访问 Git 的上传和接收服务，Git 客户端访问 Revfloe 本机服务 |
-| [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0、v1 引用公告、want/have、side-band-64k、单分支推送和状态回报 |
+| [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0、v1 引用公告、want/have、side-band-64k、分支与标签的原子推送、删除和逐条状态回报 |
 | [协议 v2](https://git-scm.com/docs/gitprotocol-v2) | ls-refs、unborn、symrefs、peel、fetch、增量请求与 Pack 多路复用 |
+| [引用映射与远端管理](remotes.md) | 用 Git 读取跟踪配置、符号引用和打包引用，核对改名、筛选、标签与清理 |
+| [浅克隆](remotes.md) | 与 Git 客户端及服务端双向验证深度、加深、补全、时间和排除引用，比较提交计数与边界 |
 | [SSH 与标准流](network.md) | Revfloe 客户端与 Git 上传、接收进程互通，Git 客户端直接调用 Revfloe 服务命令 |
 | [HTTPS 认证](network.md) | Basic、Bearer、凭据助手、按路径隔离、无权限拒绝、重试与证书校验 |
 

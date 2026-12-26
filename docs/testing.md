@@ -18,6 +18,8 @@ go vet ./...
 | [lines_test.go](../internal/vcs/lines_test.go) | 三方文本编辑及取消合并时保留无关文件 |
 | [merge_compat_test.go](../internal/vcs/merge_compat_test.go) | 文件改名、局部冲突与重建、可执行位、递归合并基、Git 对照与变基结果树 |
 | [rebase_test.go](../internal/vcs/rebase_test.go) | 连续冲突、跳过与中止、事务恢复、并发移动分支、交互计划、编辑器和自动折叠 |
+| [refspec_test.go](../internal/vcs/refspec_test.go) | 通配与排除映射、临时映射、上游、远端改名、打包引用和标签清理、租约与原子推送 |
+| [shallow_test.go](../internal/vcs/shallow_test.go) | 与 Git 双向克隆、缩短、加深、补全、日期和排除、浅源、标签、垃圾回收和事务中断 |
 | [network_test.go](../internal/vcs/network_test.go) | OpenSSH 参数、原生 Git 双向标准流、只读 git://、v0 至 v2、推送失败、异常分包 |
 | [credential_test.go](../internal/vcs/credential_test.go) | TLS、读写权限、Basic 与 Bearer、助手读写与路径隔离、401 重试和重定向保护 |
 | [transport_test.go](../internal/vcs/transport_test.go) | Git 作为 HTTP 服务端、无 Git 运行、损坏的对象、索引和差分 |
@@ -59,6 +61,14 @@ go test ./internal/vcs -run 'TestCrash|TestRecovery|TestForeignLocks|TestFetchAl
 ```
 
 测试子进程在指定的写入节点直接退出，跳过程序的正常清理。父进程重新打开临时仓库，比较文件字节、索引、引用和日志。该测试验证程序中断，不模拟硬盘断电。
+
+## 单独验证远端与浅仓库
+
+```sh
+go test ./internal/vcs -run 'Test(Refspec|TrackingAndTag|RemoteAdmin|Shallow|FetchAllOrNothing|SmartHTTP)' -v -count=1
+```
+
+在隔离的仓库中用 Git 打包引用，核对删除后没有旧值重新出现。批量推送测试覆盖外部锁、陈旧租约、服务端拒绝和多引用回报。浅仓库测试将 Git 的 `rev-list --count`、`rev-parse --is-shallow-repository` 与 Revfloe 的日志和边界状态对照，并执行双方的对象校验。
 
 ## 单独排查协议
 

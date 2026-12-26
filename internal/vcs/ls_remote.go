@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 )
 
@@ -27,7 +28,28 @@ func (r *repo) peeledTag(id string) (string, error) {
 	return "", errors.New("excessive tag indirection")
 }
 
-func lsRemote(name string, opts options, out io.Writer) error {
+var ErrNoMatchingRefs = errors.New("no matching remote refs")
+
+// Match the ref or any slash-delimited suffix. Git's ls-remote glob can
+// consume slashes, whereas path.Match normally treats them as separators.
+func matchRemoteRef(name string, patterns []string) (bool, error) {
+	if len(patterns) == 0 {
+		return true, nil
+	}
+	for _, pattern := range patterns {
+		p := strings.ReplaceAll(pattern, "/", "\x01")
+		for suffix := name; suffix != ""; {
+			matched, err := path.Match(p, strings.ReplaceAll(suffix, "/", "\x01"))
+			if err != nil || matched {
+				return matched, err
+			}
+			_, suffix, _ = strings.Cut(suffix, "/")
+		}
+	}
+	return false, nil
+}
+
+func lsRemote(name string, opts options, out io.Writer, patterns ...string) error {
 	r, err := openRepo(".", true)
 	if errors.Is(err, errNoRepo) {
 		r = &repo{dir: metadata}
@@ -75,8 +97,16 @@ func lsRemote(name string, opts options, out io.Writer) error {
 		refs, head, peeled = s.refs, s.head, s.peeled
 	}
 	heads, tags := opts.has("--heads") || opts.has("--branches") || opts.has("-h"), opts.has("--tags") || opts.has("-t")
+	matched := false
 	for _, ref := range keys(refs) {
 		if (heads || tags) && !(heads && strings.HasPrefix(ref, "refs/heads/") || tags && strings.HasPrefix(ref, "refs/tags/")) {
+			continue
+		}
+		ok, err := matchRemoteRef(ref, patterns)
+		if err != nil {
+			return err
+		}
+		if !ok {
 			continue
 		}
 		if ref == "HEAD" {
@@ -87,10 +117,14 @@ func lsRemote(name string, opts options, out io.Writer) error {
 				fmt.Fprintf(out, "ref: %s\tHEAD\n", head)
 			}
 		}
+		matched = true
 		fmt.Fprintf(out, "%s\t%s\n", refs[ref], ref)
 		if id := peeled[ref]; id != "" && !opts.has("--refs") {
 			fmt.Fprintf(out, "%s\t%s^{}\n", id, ref)
 		}
+	}
+	if !matched && opts.has("--exit-code") {
+		return ErrNoMatchingRefs
 	}
 	return nil
 }

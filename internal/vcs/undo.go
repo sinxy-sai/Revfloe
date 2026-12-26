@@ -171,6 +171,9 @@ func (r *repo) applyCommit(onto snapshot, parent, id string, reverse bool) (snap
 	if err != nil {
 		return nil, "", err
 	}
+	if r.shallow[id] {
+		return nil, "", errors.New("deepen history before replaying a shallow boundary")
+	}
 	if len(c.parents) > 1 {
 		return nil, "", errors.New("cannot replay a merge commit")
 	}

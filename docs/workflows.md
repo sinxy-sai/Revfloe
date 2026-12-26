@@ -43,7 +43,7 @@ revfloe -C bob log --oneline origin/main
 revfloe -C bob pull --ff-only
 ```
 
-`fetch` 会更新 `origin/main`，保留当前分支和工作区。若两端已分叉，先确认本地修改已提交，再用 `revfloe merge origin/main` 解决分叉。推送只接受创建分支和快进更新。
+`fetch` 会更新 `origin/main`，保留当前分支和工作区。若两端已分叉，先确认本地修改已提交，再用 `revfloe merge origin/main` 解决分叉。默认推送保留快进检查。可以用 `revfloe push --dry-run origin HEAD:review` 查看不同名分支的推送计划，用 `revfloe remote prune -n origin` 查看过期的本地跟踪引用。参阅[远端管理与浅仓库](remotes.md)。
 
 ## 本机 HTTP 实验
 

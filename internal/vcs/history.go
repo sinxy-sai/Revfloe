@@ -422,20 +422,7 @@ func (r *repo) branch(name, start string, remove bool) error {
 		if _, ok := reachable[id]; !ok {
 			return errors.New("branch missing or not fully merged")
 		}
-		packed, err := r.packedRefs()
-		if err != nil {
-			return err
-		}
-		if packed[ref] != "" {
-			return errors.New("deleting packed refs is not supported")
-		}
-		if err := r.expectRef(ref, id); err != nil {
-			return err
-		}
-		if err := r.setMeta("logs/"+ref, nil); err != nil {
-			return err
-		}
-		return r.setMeta(ref, nil)
+		return r.deleteRefs(map[string]string{ref: id})
 	}
 	if start != "" {
 		tip, err = r.resolve(start)

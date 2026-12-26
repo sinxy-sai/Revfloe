@@ -60,6 +60,9 @@ func (r *repo) planRebase(args []string, opt options) (*rebaseState, error) {
 	}
 	s := &rebaseState{Version: 1, Ref: ref, Original: tip, Onto: onto, Head: onto, Strategy: opt.get("-X", opt["--strategy-option"])}
 	for id := tip; id != base; {
+		if r.shallow[id] {
+			return nil, errors.New("deepen history before replaying a shallow boundary")
+		}
 		c, err := r.getCommit(id)
 		if err != nil {
 			return nil, err
