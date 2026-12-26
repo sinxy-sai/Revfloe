@@ -103,8 +103,8 @@ func (s *wireSession) capability(c string) error {
 	name, val, _ := strings.Cut(c, "=")
 	switch name {
 	case "object-format":
-		if val != "sha1" {
-			return errors.New("only SHA-1 repositories supported")
+		if val != "sha1" && val != "sha256" || s.supports(name) && s.caps[name] != val {
+			return errors.New("unsupported or conflicting object format")
 		}
 	case "symref":
 		if v, ok := strings.CutPrefix(val, "HEAD:"); ok {
@@ -118,11 +118,20 @@ func (s *wireSession) capability(c string) error {
 	return nil
 }
 
+func (s *wireSession) algorithm() string {
+	if s.caps["object-format"] == "sha256" {
+		return "sha256"
+	}
+	return "sha1"
+}
+func (s *wireSession) validID(id string) bool {
+	return validOID(id) && (len(id) == 64) == (s.algorithm() == "sha256")
+}
 func (s *wireSession) addRef(name, id string) error {
-	if !validOID(id) {
+	if !s.validID(id) {
 		return errProtocol
 	}
-	if name == "capabilities^{}" && id == zeroID || name == ".have" {
+	if name == "capabilities^{}" && isZero(id) || name == ".have" {
 		return nil
 	}
 	m := s.refs
@@ -130,7 +139,7 @@ func (s *wireSession) addRef(name, id string) error {
 		name = strings.TrimSuffix(name, "^{}")
 		m = s.peeled
 	}
-	if id == zeroID || validRef(name) != nil || m[name] != "" {
+	if isZero(id) || validRef(name) != nil || m[name] != "" {
 		return errProtocol
 	}
 	m[name] = id
@@ -174,7 +183,7 @@ func (s *wireSession) advertisement(src io.Reader) error {
 			return s.capability(line)
 		}
 		if id, ok := strings.CutPrefix(line, "shallow "); ok {
-			if !validOID(id) || id == zeroID {
+			if !s.validID(id) || isZero(id) {
 				return errProtocol
 			}
 			if s.shallow == nil {
@@ -195,6 +204,9 @@ func (s *wireSession) advertisement(src io.Reader) error {
 		}
 		return s.addRef(ref, id)
 	})
+	if err == nil && s.version == 2 && !s.supports("ls-refs") {
+		return errProtocol
+	}
 	if err == nil && s.http != nil {
 		return responseTail(src, s.version == 2)
 	}
@@ -251,7 +263,7 @@ func (s *wireSession) command(name string, args []string) func(io.Writer) error 
 		body.WriteString(packet("agent=Revfloe/" + version + "\n"))
 	}
 	if s.supports("object-format") {
-		body.WriteString(packet("object-format=sha1\n"))
+		body.WriteString(packet("object-format=" + s.algorithm() + "\n"))
 	}
 	body.WriteString("0001")
 	for _, v := range args {
@@ -359,6 +371,9 @@ func (s *wireSession) fetch(r *repo, wants []string, d depthRequest, b boundary,
 			lines[0] += " " + cap
 		}
 	}
+	if s.supports("object-format") {
+		lines[0] += " object-format=" + r.hashName()
+	}
 	if d.relative {
 		lines[0] += " deepen-relative"
 	}
@@ -406,6 +421,9 @@ func (s *wireSession) push(r *repo, updates []refUpdate, ids []string, atomic bo
 		return errors.New("server does not support push status reports")
 	}
 	caps := "report-status"
+	if s.supports("object-format") {
+		caps += " object-format=" + r.hashName()
+	}
 	if atomic || len(updates) > 1 {
 		if !s.supports("atomic") {
 			return errors.New("server lacks atomic push support")
@@ -430,7 +448,7 @@ func (s *wireSession) push(r *repo, updates []refUpdate, ids []string, atomic bo
 		if u.tip == "" && !s.supports("delete-refs") {
 			return errors.New("server does not support ref deletion")
 		}
-		cmd := logID(u.old) + " " + logID(u.tip) + " " + u.ref
+		cmd := r.logOID(u.old) + " " + r.logOID(u.tip) + " " + u.ref
 		if i == 0 {
 			cmd += "\x00" + caps
 		}

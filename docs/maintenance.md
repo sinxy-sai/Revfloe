@@ -41,9 +41,13 @@ revfloe gc --dry-run
 
 `revfloe gc --auto` 只在显式调用时判断阈值。默认达到 6700 个松散对象或 50 个包时运行。可以通过 `revfloe config gc.auto 数量`、`gc.autoPackLimit` 和 `gc.pruneExpire` 调整。`gc.auto=0` 关闭自动阈值检查，`gc.autoPackLimit=0` 只关闭按包数触发。
 
+## 可选的定期维护
+
+`revfloe maintenance run --auto` 按任务阈值处理松散对象、小包和提交图。`maintenance start` 在本库启动后台进程，`maintenance stop` 停止。使用 `multi-pack-index write --bitmap` 可在保留已有包的情况下生成多包位图。选项和前置条件见[大仓库指南](large-repositories.md)。
+
 ## 中断与并发
 
-维护时请暂停其他 Git 和 Revfloe 写入，预留新旧包共存所需的空间。Revfloe 持有仓库写锁，遇到已知的 Git 锁、链接工作树、备用对象库、多包索引或未完成的事务时会拒绝相应维护。原生 Git 不使用 Revfloe 的进程锁。
+维护时请暂停其他 Git 和 Revfloe 写入，预留新旧包共存所需的空间。Revfloe 持有仓库写锁，遇到已知的 Git 锁、链接工作树、备用对象库、拆分或损坏的多包索引、未完成的事务时会拒绝相应维护。原生 Git 不使用 Revfloe 的进程锁。
 
 生成的包先写临时文件，校验后按数据、索引顺序发布。清理前再次检查引用、索引可达对象和旧文件状态。中断可能留下旧副本或临时文件。先检查 `revfloe fsck --full` 和 `git fsck --strict`，再重试同一命令。不要按文件名猜测并手工删除包。对象清理不在工作区的 `recover` 回滚范围内。
 

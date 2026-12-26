@@ -44,7 +44,7 @@ func (r *repo) commandV2(src io.Reader, dst io.Writer) error {
 			}
 			command = value
 		case "object-format":
-			if value != "sha1" {
+			if value != r.hashName() {
 				return errProtocol
 			}
 		case "agent":
@@ -170,7 +170,7 @@ func (r *repo) fetchV2(args []string, dst io.Writer) error {
 			tags = true
 		default:
 			cmd, id, ok := strings.Cut(a, " ")
-			if !ok || !validOID(id) {
+			if !ok || !r.validID(id) {
 				return errProtocol
 			}
 			switch cmd {

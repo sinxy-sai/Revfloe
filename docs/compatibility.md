@@ -1,6 +1,6 @@
 # 与 Git 互操作
 
-Revfloe 用 Go 直接读写 SHA-1 仓库。Git 网络协议由 Go 实现。SSH 连接使用 OpenSSH，HTTPS 可调用用户配置的凭据助手。测试会调用独立的 Git 程序核对双方看到的数据。
+Revfloe 用 Go 直接读写 SHA-1 和 SHA-256 仓库。Git 网络协议由 Go 实现。SSH 连接使用 OpenSSH，HTTPS 可调用用户配置的凭据助手。测试会调用独立的 Git 程序核对双方看到的数据。
 
 ## 选择仓库目录
 
@@ -17,9 +17,11 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 
 | 环节 | 验证 |
 | --- | --- |
-| 对象与引用 | 对比 Git 的提交 ID、树、附注标签及 `git fsck --strict` |
+| 对象与引用 | 组合测试 SHA-1、SHA-256 和 files、Reftable。比较 Git 的提交 ID、树、标签、引用日志及 `git fsck --strict` |
+| [提交图](https://git-scm.com/docs/gitformat-commit-graph) | 双方交替建图并验证，覆盖多父提交和时间倒序 |
+| [位图与多包索引](large-repositories.md) | 交叉验证单包及多包位图，比较可达对象计数，校验增量合包结果 |
 | [引用日志](https://git-scm.com/docs/git-reflog) | 交替使用 Git 与 Revfloe 写入，核对 `HEAD@{1}`、分支选择器及格式化输出 |
-| [索引格式](https://git-scm.com/docs/gitformat-index) | DIRC v2、v3、v4，拆分和稀疏索引展开，冲突阶段与解决记录，SHA-1 尾校验 |
+| [索引格式](https://git-scm.com/docs/gitformat-index) | DIRC v2、v3、v4，拆分索引展开、稀疏目录保留、冲突阶段与解决记录、两种哈希尾校验 |
 | [索引标志](https://git-scm.com/docs/git-update-index) | 双向验证跳过工作区、假定未修改、添加意向、可执行位 |
 | [历史与补丁](history-patches.md) | 将 `rev-list` 计数、补丁 ID、部分暂存和邮件导入结果树与 Git 对照。可交换 Git 二进制补丁 |
 | [合并与变基](merge-rebase.md) | 对照 Git 的改名结果、冲突索引阶段和文本标记，比较跨改名变基的最终树。变基进度由发起操作的程序管理 |

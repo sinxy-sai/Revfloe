@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var mailBoundary = regexp.MustCompile("(?m)^From [0-9a-f]{40} .+\\n")
+var mailBoundary = regexp.MustCompile("(?m)^From (?:[0-9a-f]{40}|[0-9a-f]{64}) .+\\n")
 var mailPrefix = regexp.MustCompile("^\\[[^\\]]*\\][[:space:]]*")
 var fileSlug = regexp.MustCompile("[^a-zA-Z0-9._]+")
 

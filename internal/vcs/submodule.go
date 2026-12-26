@@ -272,7 +272,7 @@ func (r *repo) updateModules(paths []string, opt options, w io.Writer, depth int
 		rec := idx.normal(name)
 		if rec.stage != 0 || len(idx.entries[name]) > 1 {
 			if specs[name].path != "" {
-				fmt.Fprintf(w, "U%s %s\n", zeroID, name)
+				fmt.Fprintf(w, "U%s %s\n", r.zero(), name)
 			}
 			continue
 		}

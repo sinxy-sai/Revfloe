@@ -13,9 +13,9 @@
   <a href="docs/compatibility.md">Git 兼容性</a>
 </p>
 
-Revfloe 可以直接打开普通的 Git SHA-1 仓库。在本地创建分支、提交和合并，联网后可通过 SSH 或 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和 Git 协议均由 Go 实现。SSH 使用系统 OpenSSH，HTTPS 可使用已有的 Git 凭据助手。
+Revfloe 可以直接读写 Git 的 SHA-1 和 SHA-256 仓库。在本地创建分支、提交和合并，联网后可通过 SSH 或 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和 Git 协议均由 Go 实现。SSH 使用系统 OpenSSH，HTTPS 可使用已有的 Git 凭据助手。
 
-**0.10.0-dev** 增加了[历史查询、按块暂存和补丁交换](docs/history-patches.md)。可以用 `rebase --rebase-merges` 保留分支拓扑，也可以暂停、继续或中止一组提交的挑选和撤销。项目仍在开发中，重要仓库建议先在副本中验证。
+**0.11.0-dev** 新增 [Reftable、提交图、多包索引和可达性位图](docs/large-repositories.md)。在文件多、历史长的项目里，可以启用文件监控、并行检出和后台维护。项目仍在开发中，重要仓库建议先在副本中验证。
 
 ## 安装
 
@@ -27,7 +27,7 @@ revfloe --version
 revfloe --help
 ```
 
-`go install` 会将程序放入 `GOBIN` 或 `GOPATH/bin`。如果只想在源码目录试用，可执行 `go run ./cmd/revfloe --help`。首次构建会下载 `golang.org/x/text`，用于 Unicode 文件名和字符编码转换。
+`go install` 会将程序放入 `GOBIN` 或 `GOPATH/bin`。如果只想在源码目录试用，可执行 `go run ./cmd/revfloe --help`。构建依赖包括处理文件名和编码的 `golang.org/x/text`，以及接收系统文件事件的 `fsnotify`。
 
 ## 选择一个仓库
 
@@ -35,6 +35,7 @@ revfloe --help
 | --- | --- |
 | 查看现有 Git 仓库 | `revfloe -C project status` |
 | 与 Git 共用工作区和索引 | `revfloe init --git -b main project` |
+| 创建 SHA-256 仓库并使用 Reftable | `revfloe init --git --object-format=sha256 --ref-format=reftable -b main project` |
 | 创建默认的 `.revfloe` 仓库 | `revfloe init -b main project` |
 | 克隆一个项目 | `revfloe clone --git https://github.com/sinxy-sai/Revfloe.git demo` |
 | 通过 SSH 克隆 | `revfloe clone --git git@github.com:sinxy-sai/Revfloe.git demo` |
@@ -109,6 +110,18 @@ revfloe ls-files --eol cmd/revfloe/main.go
 
 本项目的 [`.gitattributes`](.gitattributes) 将 Go 源码和文档的换行固定为 LF，并将图标、PNG 和 ZIP 标为二进制。修改规则后，参考[已有文件的规范化步骤](docs/attributes.md)检查暂存差异。
 
+## 加速历史查询
+
+在有提交的完整仓库中，可先建立提交图。下面的命令会写入辅助索引，分支和提交 ID 保持不变。
+
+```sh
+revfloe commit-graph write --reachable
+revfloe commit-graph verify
+revfloe rev-list --count HEAD
+```
+
+如果已有多个 Pack，可运行 `revfloe multi-pack-index write`。需要查找大量可达对象时，可以[为单包或多包生成位图](docs/large-repositories.md)。提交计数的基准数据见[性能实测](docs/complexity.md)。
+
 ## 查看对象库和预览清理
 
 ```sh
@@ -135,7 +148,8 @@ revfloe gc --dry-run
 
 - 本地支持分支、标签、重命名与复制检测、[多分支合并、交互式变基和冲突解决复用](docs/merge-rebase.md)。[项目与大仓库](docs/projects.md)介绍子模块、Git LFS、部分克隆、稀疏检出和多工作树。
 - `clone`、`fetch`、`pull` 和 `push` 可通过本地路径、`file://`、SSH 和 [Git Smart HTTP](docs/network.md) 使用。另支持只读 `git://`。`serve` 默认仅在本机提供只读服务，可选 TLS 和令牌认证。
-- 当前支持 SHA-1 仓库、松散对象和 Git 打包对象。Git 的拆分索引和稀疏索引在 Revfloe 首次改写时会展开为[独立索引](docs/index-and-staging.md)。LFS 通过内置处理器工作。SHA-256 仓库和任意外部属性过滤器尚未支持。
+- 默认创建 SHA-1 仓库并使用文件引用。克隆会识别远端的对象格式。两端哈希算法必须一致，已有仓库不会被自动转换。Reftable 仓库需要支持该格式的 Git 版本，暂不支持链接工作树。
+- [稀疏索引](docs/index-and-staging.md)可保留目录条目。拆分索引写回为独立索引。LFS 通过内置处理器工作，任意外部属性过滤器尚未支持。
 
 查看[两份工作副本的协作示例](docs/workflows.md)、[已知限制](docs/limitations.md)和[完整文档目录](docs/index.md)。
 

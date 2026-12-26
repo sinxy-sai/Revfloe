@@ -2,7 +2,7 @@ package vcs
 
 import (
 	"bytes"
-	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -51,7 +51,7 @@ func publishFile(tmp, dest string) error {
 			if err != nil {
 				return err
 			}
-			sum := sha1.New()
+			sum := sha256.New()
 			_, err = io.Copy(sum, f)
 			f.Close()
 			if err != nil {
@@ -84,7 +84,7 @@ func (r *repo) installPack(pack *os.File, records []packRecord, digest []byte, v
 	if err = finishTemp(pack); err != nil {
 		return "", err
 	}
-	p, err := openPackIndex(pack.Name(), idx.Name())
+	p, err := r.openPackIndex(pack.Name(), idx.Name())
 	if err != nil {
 		return "", err
 	}
@@ -117,6 +117,9 @@ func (r *repo) installPack(pack *os.File, records []packRecord, digest []byte, v
 	return name, nil
 }
 func (r *repo) storePack(source *repo, ids []string, opt packOptions) (string, error) {
+	if source.hashSize() != r.hashSize() {
+		return "", errors.New("object formats differ")
+	}
 	if len(ids) == 0 {
 		return "", nil
 	}

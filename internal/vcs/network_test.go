@@ -17,6 +17,13 @@ import (
 // The test executable plays the role of an external helper, or of the
 // decrypted side of an SSH connection. Git itself handles the other end.
 func TestMain(m *testing.M) {
+	if len(os.Args) >= 5 && os.Args[1] == "-C" && (os.Args[3] == monitorName || os.Args[3] == "maintenance") {
+		if e := Run(os.Args[1:], os.Stdout); e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	switch os.Getenv("REVFLOE_TEST_PROCESS") {
 	case "editor":
 		testEditor()

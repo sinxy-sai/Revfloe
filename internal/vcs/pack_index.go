@@ -3,7 +3,6 @@ package vcs
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -27,29 +26,30 @@ type packRecord struct {
 // Keep the compact v2 index. A lookup searches only the fan-out bucket
 // of the first byte, without allocating a string and map entry per object.
 type packIndex struct {
-	path string
-	data []byte
-	n    int
-	size int64
+	width int
+	path  string
+	data  []byte
+	n     int
+	size  int64
 }
 
 func (p *packIndex) oid(i int) []byte {
-	at := idxNames + 20*i
-	return p.data[at : at+20]
+	at := idxNames + p.width*i
+	return p.data[at : at+p.width]
 }
 func (p *packIndex) offset(i int) int64 {
-	at := idxNames + p.n*24 + 4*i
+	at := idxNames + p.n*(p.width+4) + 4*i
 	v := be.Uint32(p.data[at:])
 	if v < 1<<31 {
 		return int64(v)
 	}
-	pos := int64(idxNames+p.n*28) + 8*int64(v&0x7fffffff)
-	if pos+8 > int64(len(p.data)-40) {
+	pos := int64(idxNames+p.n*(p.width+8)) + 8*int64(v&0x7fffffff)
+	if pos+8 > int64(len(p.data)-2*p.width) {
 		return -1
 	}
 	return int64(be.Uint64(p.data[pos:]))
 }
-func (p *packIndex) crc(i int) uint32 { return be.Uint32(p.data[idxNames+20*p.n+4*i:]) }
+func (p *packIndex) crc(i int) uint32 { return be.Uint32(p.data[idxNames+p.width*p.n+4*i:]) }
 func (p *packIndex) bucket(b byte) (int, int) {
 	lo := 0
 	if b != 0 {
@@ -66,12 +66,19 @@ func (p *packIndex) find(key []byte) int64 {
 	return p.offset(i)
 }
 func (r *repo) findPacked(id string) (*packIndex, int64) {
-	var key [20]byte
-	if len(id) != 40 {
+	key := make([]byte, r.hashSize())
+	if len(id) != len(key)*2 {
 		return nil, 0
 	}
 	if _, err := hex.Decode(key[:], []byte(id)); err != nil {
 		return nil, 0
+	}
+	if r.multi != nil {
+		if i := r.multi.search(key); i >= 0 {
+			if p, off := r.multi.loc(i); p != nil && off > 0 && p.find(key) == off {
+				return p, off
+			}
+		}
 	}
 	for _, p := range r.packs {
 		if off := p.find(key[:]); off != 0 {
@@ -81,7 +88,7 @@ func (r *repo) findPacked(id string) (*packIndex, int64) {
 	return nil, 0
 }
 func (r *repo) hasObject(id string) (bool, error) {
-	if !validOID(id) {
+	if !r.validID(id) {
 		return false, errPack
 	}
 	if err := r.loadPacks(); err != nil {
@@ -96,7 +103,7 @@ func (r *repo) hasObject(id string) (bool, error) {
 	}
 	return err == nil, err
 }
-func (r *repo) clearPacks() { r.packs = nil; r.packCache = nil }
+func (r *repo) clearPacks() { r.packs = nil; r.packCache = nil; r.multi = nil }
 func (r *repo) loadPacks() error {
 	if r.packs != nil {
 		return nil
@@ -113,20 +120,24 @@ func (r *repo) loadPacks() error {
 			continue
 		}
 		base := strings.TrimSuffix(name, ".idx")
-		if !validOID(base[5:]) || d.Type()&os.ModeSymlink != 0 {
+		if !r.validID(base[5:]) || d.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("%s: %w", name, errPack)
 		}
-		p, err := openPackIndex(filepath.Join(dir, base+".pack"), filepath.Join(dir, name))
+		p, err := r.openPackIndex(filepath.Join(dir, base+".pack"), filepath.Join(dir, name))
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		packs = append(packs, p)
 	}
 	r.packs = packs
+	if r.boolean("core", "multipackindex", true) {
+		r.multi, _ = r.readMulti()
+	}
 	return nil
 }
 
-func openPackIndex(pack, idx string) (*packIndex, error) {
+func (r *repo) openPackIndex(pack, idx string) (*packIndex, error) {
+	w := r.hashSize()
 	for _, path := range []string{pack, idx} {
 		info, err := os.Lstat(path)
 		if err != nil {
@@ -140,16 +151,16 @@ func openPackIndex(pack, idx string) (*packIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	end := len(data) - 40
+	end := len(data) - 2*w
 	if end < idxNames || string(data[:8]) != idxMagic {
 		return nil, errPack
 	}
-	sum := sha1.Sum(data[:end+20])
-	if !bytes.Equal(sum[:], data[end+20:]) {
+	sum := checksum(w, data[:end+w])
+	if !bytes.Equal(sum[:], data[end+w:]) {
 		return nil, errors.New("index checksum mismatch")
 	}
 	n := int(be.Uint32(data[idxNames-4:]))
-	if n < 0 || n > (end-idxNames)/28 || (end-idxNames-28*n)%8 != 0 {
+	if n < 0 || n > (end-idxNames)/(w+8) || (end-idxNames-(w+8)*n)%8 != 0 {
 		return nil, errPack
 	}
 	f, err := os.Open(pack)
@@ -161,16 +172,16 @@ func openPackIndex(pack, idx string) (*packIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &packIndex{path: pack, data: data, n: n, size: st.Size()}
+	p := &packIndex{width: w, path: pack, data: data, n: n, size: st.Size()}
 	var header [12]byte
-	var tail [20]byte
-	if p.size < 32 {
+	tail := make([]byte, w)
+	if p.size < int64(12+w) {
 		return nil, errPack
 	}
 	if _, err = f.ReadAt(header[:], 0); err != nil || !validPackHeader(header[:]) || int(be.Uint32(header[8:])) != n {
 		return nil, errPack
 	}
-	if _, err = f.ReadAt(tail[:], p.size-20); err != nil || !bytes.Equal(data[end:end+20], tail[:]) {
+	if _, err = f.ReadAt(tail[:], p.size-int64(p.width)); err != nil || !bytes.Equal(data[end:end+w], tail[:]) {
 		return nil, errors.New("pack and index do not match")
 	}
 	for i := range 256 {
@@ -180,7 +191,7 @@ func openPackIndex(pack, idx string) (*packIndex, error) {
 		}
 		for j := lo; j < hi; j++ {
 			off := p.offset(j)
-			if p.oid(j)[0] != byte(i) || j > lo && bytes.Compare(p.oid(j-1), p.oid(j)) >= 0 || off < 12 || off >= p.size-20 {
+			if p.oid(j)[0] != byte(i) || j > lo && bytes.Compare(p.oid(j-1), p.oid(j)) >= 0 || off < 12 || off >= p.size-int64(p.width) {
 				return nil, errPack
 			}
 		}
@@ -204,7 +215,7 @@ func (p *packIndex) verify() error {
 		order[i] = i
 	}
 	sort.Slice(order, func(i, j int) bool { return p.offset(order[i]) < p.offset(order[j]) })
-	sum := sha1.New()
+	sum := hashFor(p.width)
 	src := bufio.NewReaderSize(f, 64<<10)
 	if _, err = io.CopyN(sum, src, 12); err != nil {
 		return err
@@ -214,7 +225,7 @@ func (p *packIndex) verify() error {
 	both := io.MultiWriter(sum, crc)
 	chunk := make([]byte, 64<<10)
 	for i, j := range order {
-		stop := p.size - 20
+		stop := p.size - int64(p.width)
 		if i+1 < p.n {
 			stop = p.offset(order[i+1])
 		}
@@ -228,18 +239,18 @@ func (p *packIndex) verify() error {
 		}
 		at = stop
 	}
-	if at != p.size-20 || !bytes.Equal(sum.Sum(nil), p.data[len(p.data)-40:len(p.data)-20]) {
+	if at != p.size-int64(p.width) || !bytes.Equal(sum.Sum(nil), p.data[len(p.data)-2*p.width:len(p.data)-p.width]) {
 		return errors.New("pack checksum mismatch")
 	}
 	// Re-read using just this pack. A duplicate in another pack or in the
 	// loose store must never hide a corrupt copy during maintenance.
-	check := &packDecoder{file: f, lookup: p.find, cache: newPackCache()}
+	check := &packDecoder{width: p.width, file: f, lookup: p.find, cache: newPackCache()}
 	for _, i := range order {
 		obj, _, err := check.at(p.offset(i), 0)
 		if err != nil {
 			return err
 		}
-		if obj.id() != hex.EncodeToString(p.oid(i)) {
+		if obj.oid(p.width) != hex.EncodeToString(p.oid(i)) {
 			return fmt.Errorf("wrong packed object at offset %d", p.offset(i))
 		}
 	}
@@ -247,21 +258,21 @@ func (p *packIndex) verify() error {
 }
 
 func writePackIndex(dst io.Writer, entries []packRecord, digest []byte) error {
-	if len(digest) != 20 {
+	if len(digest) != 20 && len(digest) != 32 {
 		return errPack
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].id < entries[j].id })
 	var fan [256]uint32
 	for i, e := range entries {
-		if !validOID(e.id) || i > 0 && e.id == entries[i-1].id || e.offset < 12 {
+		if len(e.id) != 2*len(digest) || !validOID(e.id) || i > 0 && e.id == entries[i-1].id || e.offset < 12 {
 			return errPack
 		}
 		fan[hexByte(e.id)]++
 	}
-	sum := sha1.New()
+	sum := hashFor(len(digest))
 	w := bufio.NewWriterSize(io.MultiWriter(dst, sum), 64<<10)
 	w.WriteString(idxMagic)
-	var buf [20]byte
+	buf := make([]byte, len(digest))
 	var n uint32
 	put := func(v uint32) { be.PutUint32(buf[:], v); w.Write(buf[:4]) }
 	for _, cnt := range fan {

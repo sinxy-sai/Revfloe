@@ -73,7 +73,7 @@ func (v revision) pretty(o options, names map[string]string) string {
 		parents[i] = p[:7]
 	}
 	if o.has("--parents") && len(parents) > 0 {
-		if len(id) == 40 {
+		if len(id) == len(v.id) {
 			id += " " + strings.Join(c.parents, " ")
 		} else {
 			id += " " + strings.Join(parents, " ")
@@ -132,7 +132,7 @@ func (r *repo) listTreeObjects(id, prefix string, seen map[string]bool, w io.Wri
 	if e != nil {
 		return e
 	}
-	tree, e := decodeTree(obj.data)
+	tree, e := r.decodeTree(obj.data)
 	if e != nil {
 		return e
 	}
@@ -169,6 +169,24 @@ func (r *repo) historyCommand(cmd string, args []string, o options, w io.Writer)
 				break
 			}
 		}
+	}
+	if cmd == "rev-list" && (o.has("--use-bitmap-index") || o.has("--test-bitmap") || o.has("--count") && o.has("--objects")) {
+		if ok, e := r.bitmapHistory(args, o, w); ok {
+			return e
+		}
+		delete(o, "--use-bitmap-index")
+	}
+	if cmd == "rev-list" && o.has("--count") && len(o) == 1 && len(args) == 1 && !strings.Contains(args[0], "..") && !strings.HasPrefix(args[0], "^") {
+		id, e := r.commitID(args[0])
+		if e != nil {
+			return e
+		}
+		set, e := r.ancestors(id)
+		if e != nil {
+			return e
+		}
+		fmt.Fprintln(w, len(set))
+		return nil
 	}
 	vs, e := r.walkHistory(args, o)
 	if e != nil {

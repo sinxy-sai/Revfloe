@@ -1,6 +1,6 @@
 # 测试方法
 
-在仓库根目录运行测试。为执行全部互操作用例，建议使用 Git 2.44 或更高版本，需支持稀疏索引和 `builtin_objectmode`。PATH 中的 Git 应能执行 `git init -b`、`git upload-pack` 和 `git receive-pack`。缺少 Git 时，依赖 Git 的测试会跳过，使用 `-v` 查看详情。
+在仓库根目录运行测试。完整的 Reftable 互操作需使用支持 `git init --ref-format=reftable` 的 Git。其余用例建议使用 Git 2.44 或更高版本，需支持稀疏索引和 `builtin_objectmode`。PATH 中的 Git 应能执行 `git init -b`、`git upload-pack` 和 `git receive-pack`。缺少 Git 时，依赖 Git 的测试会跳过，使用 `-v` 查看详情。
 
 ```sh
 go test -count=1 -v ./...
@@ -11,6 +11,10 @@ go vet ./...
 | 测试文件 | 主要验证项 |
 | --- | --- |
 | [vcs_test.go](../internal/vcs/vcs_test.go) | Git 树和索引对照、Windows 路径、工作区保护、冲突阶段、双副本同步、gc 后克隆 |
+| [format_compat_test.go](../internal/vcs/format_compat_test.go)、[format_transfer_test.go](../internal/vcs/format_transfer_test.go) | 双哈希、双引用格式、Git 交替提交、稀疏目录、Bundle、网络传输与并行压缩结果 |
+| [accelerator_test.go](../internal/vcs/accelerator_test.go)、[bitmap_test.go](../internal/vcs/bitmap_test.go) | Git 交叉校验提交图、多包索引、位图及损坏回退 |
+| [service_test.go](../internal/vcs/service_test.go) | 临时仓库内启动和停止监控与维护服务，同时间戳写入、令牌失效和自动合包 |
+| [scale_test.go](../internal/vcs/scale_test.go) | 2,200 个引用的多块 Reftable、三父提交、锁冲突及[查询基准](complexity.md) |
 | [index_compat_test.go](../internal/vcs/index_compat_test.go) | Git v2 至 v4、标志、拆分和稀疏索引、损坏数据、冲突重建 |
 | [attributes_test.go](../internal/vcs/attributes_test.go) | 规则优先级、换行、编码、对象 ID、工作区与索引字节、失败时保留索引 |
 | [paths_test.go](../internal/vcs/paths_test.go) | NTFS 设备名、目录别名、大小写与 Unicode 规范化、父目录保护 |

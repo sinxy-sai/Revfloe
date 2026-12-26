@@ -3,7 +3,6 @@ package vcs
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -42,7 +41,7 @@ type incomingPack struct {
 }
 
 func (p *incomingPack) remember(i int, o object, depth int) error {
-	id := o.id()
+	id := o.oid(p.decoder.width)
 	if p.ids[id] != 0 {
 		return errors.New("duplicate object in pack")
 	}
@@ -85,7 +84,7 @@ func (p *incomingPack) resolve(d pendingDelta, entry *packEntry) (bool, error) {
 // Compute CRCs sequentially over the exact compressed entry boundaries.
 // The bufio.Reader may have read ahead while parsing a zlib stream.
 func (p *incomingPack) checksums(end int64) ([]byte, error) {
-	sum := sha1.New()
+	sum := hashFor(p.decoder.width)
 	crc := crc32.NewIEEE()
 	dst := io.MultiWriter(sum, crc)
 	src := bufio.NewReaderSize(io.NewSectionReader(p.file, 0, end), 64<<10)
@@ -211,10 +210,10 @@ func (r *repo) consumePack(reader io.Reader, requireEOF bool) (string, error) {
 		return "", errors.New("pack object count limit exceeded")
 	}
 	p := incomingPack{file: f, ids: map[string]int64{}, offsets: map[int64]bool{}}
-	p.decoder = packDecoder{file: f, cache: newPackCache(), lookup: func(raw []byte) int64 { return p.ids[hex.EncodeToString(raw)] }}
+	p.decoder = packDecoder{width: r.hashSize(), file: f, cache: newPackCache(), lookup: func(raw []byte) int64 { return p.ids[hex.EncodeToString(raw)] }}
 	for i := 0; i < int(n); i++ {
 		start := pos()
-		entry, err := readPackEntry(src, start)
+		entry, err := readPackEntry(src, start, r.hashSize())
 		if err != nil {
 			return "", fmt.Errorf("pack entry %d at %d: %w", i, start, err)
 		}
@@ -235,7 +234,7 @@ func (r *repo) consumePack(reader io.Reader, requireEOF bool) (string, error) {
 		}
 	}
 	end := pos()
-	var trailer [20]byte
+	trailer := make([]byte, r.hashSize())
 	if _, err = io.ReadFull(src, trailer[:]); err != nil {
 		return "", errPack
 	}

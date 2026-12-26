@@ -61,7 +61,7 @@ func TestPackDeltaRoundTrip(t *testing.T) {
 		ids = append(ids, id)
 	}
 	for _, ofs := range []bool{true, false} {
-		data := testPack(t, r, ids, packOptions{10, 4, ofs})
+		data := testPack(t, r, ids, packOptions{window: 10, depth: 4, ofs: ofs})
 		if len(data) > len(base)*3 {
 			t.Fatalf("poor delta compression: %d bytes", len(data))
 		}
@@ -183,7 +183,7 @@ func TestPackStreamValidation(t *testing.T) {
 	if err = writePackIndex(&idx, []packRecord{{id, 1<<34 + 33, 123}}, make([]byte, 20)); err != nil {
 		t.Fatal(err)
 	}
-	p := packIndex{data: idx.Bytes(), n: 1}
+	p := packIndex{data: idx.Bytes(), n: 1, width: r.hashSize()}
 	raw, _ := hex.DecodeString(id)
 	if p.find(raw) != 1<<34+33 || p.crc(0) != 123 {
 		t.Fatal("large offset did not round trip")

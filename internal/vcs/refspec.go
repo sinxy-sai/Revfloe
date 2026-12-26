@@ -221,7 +221,7 @@ func (r *repo) symbolicTarget(name string) (string, error) {
 	if validRef(name) != nil {
 		return "", errors.New("invalid symbolic ref name")
 	}
-	data, err := os.ReadFile(r.file(name))
+	data, err := r.refBytes(name)
 	if os.IsNotExist(err) {
 		return "", nil
 	}

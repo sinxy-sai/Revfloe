@@ -5,7 +5,7 @@
 
 # Revfloe 文档
 
-本文档针对 Go 版本 0.10.0-dev。先运行 `revfloe --version` 确认正在使用的程序。
+本文档针对 Go 版本 0.11.0-dev。先运行 `revfloe --version` 确认正在使用的程序。
 
 ## 使用 Revfloe
 
@@ -15,6 +15,7 @@
 - [历史查询、按块暂存和补丁交换](history-patches.md)
 - [文件改名、合并冲突与交互式变基](merge-rebase.md)
 - [SSH、HTTPS 与 Git 网络协议](network.md)
+- [大仓库格式、索引、文件监控与后台维护](large-repositories.md)
 - [Pack、增量打包与垃圾回收](maintenance.md)
 - [文件属性、换行和编码](attributes.md)
 - [找回提交与恢复事务](recovery.md)

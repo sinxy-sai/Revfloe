@@ -136,7 +136,7 @@ func (r *repo) uploadRequest(src io.Reader, dst io.Writer, stateful bool) error 
 		if len(fields) == 1 && fields[0] == "done" && negotiating {
 			break
 		}
-		if len(fields) < 2 || !validOID(fields[1]) {
+		if len(fields) < 2 || !r.validID(fields[1]) {
 			return errProtocol
 		}
 		id := fields[1]

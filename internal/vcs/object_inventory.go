@@ -22,7 +22,7 @@ func (r *repo) roots(logs, operationState bool) ([]string, error) {
 	}
 	roots := map[string]bool{}
 	add := func(id string) {
-		if id != "" && id != zeroID {
+		if id != "" && !isZero(id) {
 			roots[strings.ToLower(id)] = true
 		}
 	}
@@ -104,9 +104,14 @@ func (r *repo) roots(logs, operationState bool) ([]string, error) {
 }
 
 func (r *repo) maintenanceSafe() error {
+	if exists(r.file(midxPath)) {
+		if e := r.verifyMulti(); e != nil {
+			return fmt.Errorf("invalid multi-pack-index: %w", e)
+		}
+	}
 	// Refuse deletion when another workspace, an alternate store, or a
 	// foreign maintenance mechanism may know about roots we cannot see.
-	for _, name := range []string{sequenceFile, bisectFile, replayFile, "worktrees", "rebase-apply", "rebase-merge", "sequencer", "objects/info/alternates", "objects/pack/multi-pack-index", "objects/pack/multi-pack-index.d", "gc.pid", "index.lock", "HEAD.lock", "packed-refs.lock", "shallow.lock"} {
+	for _, name := range []string{sequenceFile, bisectFile, replayFile, "worktrees", "rebase-apply", "rebase-merge", "sequencer", "objects/info/alternates", "objects/pack/multi-pack-index.lock", "objects/pack/multi-pack-index.d", "gc.pid", "index.lock", "HEAD.lock", "packed-refs.lock", "shallow.lock"} {
 		if _, err := os.Lstat(r.file(name)); !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("maintenance blocked by %s", name)
 		}
@@ -169,7 +174,7 @@ func (r *repo) looseObjects() (looseObjects, error) {
 			return nil, err
 		}
 		for _, f := range files {
-			if !hexName(f.Name(), 38) {
+			if !hexName(f.Name(), 2*r.hashSize()-2) {
 				continue
 			}
 			info, err := f.Info()

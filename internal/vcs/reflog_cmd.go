@@ -237,7 +237,7 @@ func (r *repo) pruneLog(ref string, remove map[int]bool, expire bool, o options,
 			return err
 		}
 		if unreachable >= 0 {
-			reachable = map[string]bool{zeroID: true}
+			reachable = map[string]bool{r.zero(): true}
 			var tips []string
 			if ref == "HEAD" {
 				all, err := r.refs()
@@ -272,7 +272,7 @@ func (r *repo) pruneLog(ref string, remove map[int]bool, expire bool, o options,
 			drop = e.stamp < cutoff || o["--expire"] == "all" || ((e.stamp < unreachable || o["--expire-unreachable"] == "all") && (!reachable[e.old] || !reachable[e.new]))
 			if !drop && o.has("--stale-fix") {
 				for _, id := range []string{e.old, e.new} {
-					if id == zeroID {
+					if id == r.zero() {
 						continue
 					}
 					if _, err = r.reachable([]string{id}, nil); err != nil {
@@ -296,7 +296,7 @@ func (r *repo) pruneLog(ref string, remove map[int]bool, expire bool, o options,
 			continue
 		}
 		if o.has("--rewrite") {
-			e.old = zeroID
+			e.old = r.zero()
 			if len(kept) > 0 {
 				e.old = kept[len(kept)-1].new
 			}

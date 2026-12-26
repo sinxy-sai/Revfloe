@@ -31,6 +31,12 @@
 | [guard_windows.go](../internal/vcs/guard_windows.go)、[guard_unix.go](../internal/vcs/guard_unix.go) | 平台文件锁和重命名持久化 |
 | [pack.go](../internal/vcs/pack.go)、[pack_index.go](../internal/vcs/pack_index.go) | 对象定位、索引读写、差分还原、有容量上限的缓存和校验 |
 | [pack_write.go](../internal/vcs/pack_write.go)、[pack_receive.go](../internal/vcs/pack_receive.go)、[pack_install.go](../internal/vcs/pack_install.go) | 流式生成、接收、薄包补齐、临时文件与发布 |
+| [hash_format.go](../internal/vcs/hash_format.go)、[sparse_index.go](../internal/vcs/sparse_index.go) | 仓库级哈希算法、稀疏目录和缓存树 |
+| [reftable.go](../internal/vcs/reftable.go)、[reftable_write.go](../internal/vcs/reftable_write.go) | 引用与日志表的读写、压缩、合并和事务发布 |
+| [chunks.go](../internal/vcs/chunks.go)、[commit_graph.go](../internal/vcs/commit_graph.go)、[midx.go](../internal/vcs/midx.go) | 通用分块校验、提交图和多包对象定位 |
+| [bitmap.go](../internal/vcs/bitmap.go) | 包内位置映射、EWAH 编解码和可达性验证 |
+| [monitor.go](../internal/vcs/monitor.go)、[service.go](../internal/vcs/service.go)、[tasks.go](../internal/vcs/tasks.go) | 文件事件、状态缓存、后台服务和维护计划 |
+| [parallel.go](../internal/vcs/parallel.go) | 压缩与检出共享的并发执行逻辑 |
 | [pack_cmd.go](../internal/vcs/pack_cmd.go)、[maintenance.go](../internal/vcs/maintenance.go) | 对象库命令、增量与全量打包、预演和清理 |
 | [object_inventory.go](../internal/vcs/object_inventory.go)、[cruft.go](../internal/vcs/cruft.go) | 对象清单、可达性起点、维护保护和不可达对象时间戳 |
 | [remote.go](../internal/vcs/remote.go)、[remote_admin.go](../internal/vcs/remote_admin.go) | 本地传输、克隆、远端配置、默认分支和上游 |

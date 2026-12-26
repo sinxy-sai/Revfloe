@@ -2,7 +2,6 @@ package vcs
 
 import (
 	"bytes"
-	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"math/bits"
@@ -72,16 +71,16 @@ func splitBitmap(data []byte, limit int) (map[int]bool, []byte, error) {
 // belong to Git and may still be referenced by another index or process.
 func (r *repo) mergeShared(link []byte, local []namedRecord) ([]namedRecord, error) {
 	var base []namedRecord
-	id := hex.EncodeToString(link[:sha1.Size])
-	if id != zeroID {
+	id := hex.EncodeToString(link[:r.hashSize()])
+	if !isZero(id) {
 		shared, err := os.ReadFile(r.file("sharedindex." + id))
 		if err != nil {
 			return nil, err
 		}
-		if len(shared) < sha1.Size || !bytes.Equal(shared[len(shared)-sha1.Size:], link[:sha1.Size]) {
+		if len(shared) < r.hashSize() || !bytes.Equal(shared[len(shared)-r.hashSize():], link[:r.hashSize()]) {
 			return nil, errors.New("shared index identity mismatch")
 		}
-		parts, err := parseIndex(shared, false, false)
+		parts, err := parseIndexSize(shared, false, false, r.hashSize())
 		if err != nil {
 			return nil, err
 		}
@@ -90,10 +89,10 @@ func (r *repo) mergeShared(link []byte, local []namedRecord) ([]namedRecord, err
 		}
 		base = parts.records
 	}
-	if len(link) == sha1.Size && len(base) == 0 {
+	if len(link) == r.hashSize() && len(base) == 0 {
 		return local, nil
 	}
-	deleted, rest, err := splitBitmap(link[sha1.Size:], len(base))
+	deleted, rest, err := splitBitmap(link[r.hashSize():], len(base))
 	if err != nil {
 		return nil, err
 	}

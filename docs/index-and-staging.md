@@ -37,7 +37,7 @@ Revfloe 可以读写 Git 索引 v2、v3 和 v4。新索引默认采用 v2，创�
 | `update-index --chmod=+x 文件` | 在索引中设为可执行。用 `--chmod=-x` 恢复 |
 | `ls-files -v` | 查看标志，`S` 表示跳过工作区，小写字母表示假定未修改 |
 
-Git 的拆分索引会从 `sharedindex.*` 合并基础条目和增删改记录。稀疏索引中的目录树展开为带 `skip-worktree` 的条目。读取命令不改变原索引，写入时改用独立的完整索引，保留 Git 生成的共享文件。较大的稀疏仓库可能需要更多内存和磁盘。
+Git 的拆分索引会从 `sharedindex.*` 合并基础条目和增删改记录。写入拆分索引时改用独立索引，保留 Git 生成的共享文件。使用 `sparse-checkout set --cone --sparse-index src` 后，路径操作在内存中展开目录，写回时将可折叠的排除子树存为模式 `040000` 的目录项，并保留 `sdir`。`ls-files --sparse -s` 可直接查看目录。含冲突、添加意向或子模块的目录会保持展开。`sparse-checkout reapply --no-sparse-index` 可恢复完整索引。较大的稀疏仓库可能需要更多内存和磁盘。
 
 沿用 Git 已设置的稀疏范围。普通 `add .` 跳过范围外文件，`add --sparse 文件` 允许显式暂存。切换分支时，已有条目沿用跳过标志，新路径参考 `info/sparse-checkout`。请用 Git 管理稀疏范围。参考[属性与换行](attributes.md)了解 `add --renormalize`。
 

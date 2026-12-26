@@ -83,7 +83,7 @@ func (r *repo) patchTree(before snapshot, raw map[string][]byte, patches []fileP
 		if e != nil {
 			return nil, nil, e
 		}
-		if len(p.binary) > 0 && (len(p.base) != 40 || len(p.result) != 40) {
+		if len(p.binary) > 0 && (len(p.base) != 2*r.hashSize() || len(p.result) != 2*r.hashSize()) {
 			return nil, nil, errPatch
 		}
 		if len(p.binary) > 0 && !p.added && !strings.HasPrefix(src.id, p.base) {
@@ -116,7 +116,7 @@ func (r *repo) patchTree(before snapshot, raw map[string][]byte, patches []fileP
 						return nil, nil, err
 					}
 				}
-				conflicts[p.to] = stages{entry{src.mode, id}, src, entry{mode, t.id()}}.records()
+				conflicts[p.to] = stages{entry{src.mode, id}, src, entry{mode, r.oid(t)}}.records()
 			}
 			e = nil
 		}
@@ -132,12 +132,12 @@ func (r *repo) patchTree(before snapshot, raw map[string][]byte, patches []fileP
 			}
 			continue
 		}
-		if p.added && len(p.parts)+len(p.binary) == 0 && p.result != "" && !strings.HasPrefix((object{"blob", nil}).id(), p.result) {
+		if p.added && len(p.parts)+len(p.binary) == 0 && p.result != "" && !strings.HasPrefix(r.oid(object{"blob", nil}), p.result) {
 			return nil, nil, errPatch
 		}
 		obj := object{"blob", next}
-		id := obj.id()
-		if len(p.binary) > 0 && (len(p.result) != 40 || id != p.result) {
+		id := r.oid(obj)
+		if len(p.binary) > 0 && (len(p.result) != 2*r.hashSize() || id != p.result) {
 			return nil, nil, errors.New("binary result mismatch")
 		}
 		if mode == 0160000 {

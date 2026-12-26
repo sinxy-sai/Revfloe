@@ -2,7 +2,6 @@ package vcs
 
 import (
 	"bytes"
-	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"strconv"
@@ -10,7 +9,7 @@ import (
 
 // Git's REUC extension keeps stages 1/2/3 after a conflict is resolved.
 // The three octal modes precede the IDs of the non-empty stages.
-func readResolveUndo(data []byte) (map[string][]record, error) {
+func readResolveUndo(data []byte, width int) (map[string][]record, error) {
 	result := map[string][]record{}
 	bad := errors.New("invalid resolve-undo extension")
 	for len(data) > 0 {
@@ -33,15 +32,15 @@ func readResolveUndo(data []byte) (map[string][]record, error) {
 			if mode == 0 {
 				continue
 			}
-			if len(rest) < sha1.Size {
+			if len(rest) < width {
 				return nil, bad
 			}
-			item := record{entry: entry{mode, hex.EncodeToString(rest[:sha1.Size])}, stage: i + 1}
+			item := record{entry: entry{mode, hex.EncodeToString(rest[:width])}, stage: i + 1}
 			if checkRecord(item) != nil {
 				return nil, bad
 			}
 			result[path] = append(result[path], item)
-			rest = rest[sha1.Size:]
+			rest = rest[width:]
 		}
 		if result[path] == nil {
 			return nil, bad

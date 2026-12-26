@@ -65,7 +65,7 @@ func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, ve
 				stack = append(stack, entry{id: parent})
 			}
 		case "tree":
-			tree, err := decodeTree(o.data)
+			tree, err := r.decodeTree(o.data)
 			if err != nil {
 				return nil, err
 			}
@@ -331,9 +331,15 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 		return err
 	}
 	loc := e.location
+	algorithm := opt.get("--object-format", "sha1")
 	if e.scheme == "" && !isBundleFile(loc) {
-		if _, err = openRepo(loc, false); err != nil {
-			return err
+		source, e := openRepo(loc, false)
+		if e != nil {
+			return e
+		}
+		algorithm = source.hashName()
+		if opt.has("--object-format") && opt["--object-format"] != algorithm {
+			return errors.New("object formats differ")
 		}
 	}
 	if dest == "" {
@@ -345,10 +351,31 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 	if items, err := os.ReadDir(dest); err == nil && len(items) > 0 {
 		return fmt.Errorf("destination %s is not empty", dest)
 	}
-	r, err := initRepo(dest, "master", false, native)
+	var session *wireSession
+	if e.scheme != "" {
+		// Negotiate before creating the object database and reuse the same
+		// authenticated connection for the first transfer.
+		probe := &repo{dir: filepath.Join(dest, ".git")}
+		session, err = probe.connect(e, uploadService)
+		if err != nil {
+			return err
+		}
+		defer session.abort()
+		algorithm = session.algorithm()
+	} else if isBundleFile(loc) {
+		algorithm, err = bundleAlgorithm(loc)
+		if err != nil {
+			return err
+		}
+	}
+	if opt.has("--object-format") && algorithm != opt["--object-format"] {
+		return errors.New("object formats differ")
+	}
+	r, err := initFormat(dest, "master", false, native, algorithm, opt.get("--ref-format", "files"))
 	if err != nil {
 		return err
 	}
+	r.bootstrap = session
 	if err = r.addRemote(name, loc); err != nil {
 		return err
 	}

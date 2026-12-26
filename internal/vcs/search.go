@@ -252,7 +252,7 @@ func (r *repo) blameCommand(a []string, opt options, w io.Writer) error {
 		if old, ok := same[i]; ok {
 			pending[old] = i
 		} else {
-			owners[i] = blameLine{zeroID, p, i + 1, "Not Committed Yet <not.committed.yet> 0 +0000", "working tree", false}
+			owners[i] = blameLine{r.zero(), p, i + 1, "Not Committed Yet <not.committed.yet> 0 +0000", "working tree", false}
 		}
 	}
 	queue := []task{{id, p, text, files, pending}}

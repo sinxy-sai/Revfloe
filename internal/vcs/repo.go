@@ -18,18 +18,24 @@ const metadata = ".revfloe"
 var errNoRepo = errors.New("no Revfloe or Git repository")
 
 type repo struct {
-	common    string // shared gitdir, only set for linked worktrees
-	omit      *int64
-	filter    string
-	promisor  string
-	receiving bool
-	fetching  bool
-	promises  map[string]bool
-	emptyDirs []string
-	shallow   boundary
-	pathRules *pathPolicy
-	settings  map[string]string
-	attr      *attributeSource
+	sha256, tables bool
+	stack          *refStack
+	graph          *commitGraph
+	multi          *multiIndex
+	bootstrap      *wireSession
+	graphChecked   bool
+	common         string // shared gitdir, only set for linked worktrees
+	omit           *int64
+	filter         string
+	promisor       string
+	receiving      bool
+	fetching       bool
+	promises       map[string]bool
+	emptyDirs      []string
+	shallow        boundary
+	pathRules      *pathPolicy
+	settings       map[string]string
+	attr           *attributeSource
 
 	tx           *transaction
 	onCheckpoint func(string)
@@ -52,7 +58,7 @@ func (r *repo) file(name string) string {
 	dir := r.dir
 	first, _, _ := strings.Cut(name, "/")
 	switch first {
-	case "rr-cache", "refs", "packed-refs", "objects", "shallow", "config", "lfs", "worktrees", "modules", "revfloe.guard", "logs", "info", "hooks":
+	case "reftable", "rr-cache", "refs", "packed-refs", "objects", "shallow", "config", "lfs", "worktrees", "modules", "revfloe.guard", "logs", "info", "hooks":
 		if name != "logs/HEAD" && name != "info/sparse-checkout" {
 			dir = r.commonDir()
 		}
@@ -125,6 +131,9 @@ func atomicFile(path string, data []byte) error {
 func write(path, data string) error { return atomicFile(path, []byte(data)) }
 
 func initRepo(path, branch string, bare, native bool) (*repo, error) {
+	return createRepo(path, branch, bare, native, false, false)
+}
+func createRepo(path, branch string, bare, native, sha256, tables bool) (*repo, error) {
 	ref, err := branchRef(branch)
 	if err != nil {
 		return nil, err
@@ -157,7 +166,7 @@ func initRepo(path, branch string, bare, native bool) (*repo, error) {
 			return nil, err
 		}
 	}
-	r := &repo{root: root, dir: dir, bare: bare}
+	r := &repo{root: root, dir: dir, bare: bare, sha256: sha256, tables: tables}
 	for _, p := range []string{"objects/pack", "objects/info", "refs/heads", "refs/tags", "info"} {
 		if err = os.MkdirAll(r.file(p), 0755); err != nil {
 			return nil, err
@@ -170,8 +179,20 @@ func initRepo(path, branch string, bare, native bool) (*repo, error) {
 	if runtime.GOOS == "darwin" {
 		config += "\tprecomposeunicode = true\n"
 	}
+	if sha256 || tables {
+		config = strings.Replace(config, "repositoryformatversion = 0", "repositoryformatversion = 1", 1) + "[extensions]\n"
+		if sha256 {
+			config += "\tobjectformat = sha256\n"
+		}
+		if tables {
+			config += "\trefstorage = reftable\n"
+		}
+	}
 	if err = write(r.file("config"), config); err != nil {
 		return nil, err
+	}
+	if tables {
+		return r, r.initTable(ref)
 	}
 	if err = write(r.file("HEAD"), "ref: "+ref+"\n"); err != nil {
 		return nil, err
@@ -365,7 +386,7 @@ func (r *repo) packedRefs() (map[string]string, error) {
 			continue
 		}
 		oid, name, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || !validOID(oid) || validRef(name) != nil {
+		if !ok || !r.validID(oid) || validRef(name) != nil {
 			return nil, errors.New("invalid packed-refs")
 		}
 		m[name] = oid
@@ -379,8 +400,11 @@ func (r *repo) ref(name string) (string, error) {
 			return "", err
 		}
 		path := r.file(name)
-		b, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) || isDir(path) {
+		b, err := r.refBytes(name)
+		if r.tables && errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if errors.Is(err, os.ErrNotExist) || !r.tables && isDir(path) {
 			if r.tx != nil && r.tx.packed != nil {
 				return r.tx.packed[name], nil
 			}
@@ -398,7 +422,7 @@ func (r *repo) ref(name string) (string, error) {
 			name = data[5:]
 			continue
 		}
-		if !validOID(data) {
+		if !r.validID(data) {
 			return "", fmt.Errorf("invalid ref %s", name)
 		}
 		return data, nil
@@ -407,7 +431,7 @@ func (r *repo) ref(name string) (string, error) {
 }
 
 func (r *repo) head() (string, string, error) {
-	data, err := os.ReadFile(r.file("HEAD"))
+	data, err := r.refBytes("HEAD")
 	if err != nil {
 		return "", "", err
 	}
@@ -417,13 +441,33 @@ func (r *repo) head() (string, string, error) {
 		id, err := r.ref(name)
 		return name, id, err
 	}
-	if !validOID(name) {
+	if !r.validID(name) {
 		return "", "", errors.New("invalid HEAD")
 	}
 	return "HEAD", name, nil
 }
 
 func (r *repo) refs() (map[string]string, error) {
+	if r.tables {
+		t, e := r.refStack()
+		if e != nil {
+			return nil, e
+		}
+		out := map[string]string{}
+		for k := range t.refs {
+			if !strings.HasPrefix(k, "refs/") {
+				continue
+			}
+			id, e := r.ref(k)
+			if e != nil {
+				return nil, e
+			}
+			if id != "" {
+				out[k] = id
+			}
+		}
+		return out, nil
+	}
 	m, err := r.packedRefs()
 	if err != nil {
 		return nil, err

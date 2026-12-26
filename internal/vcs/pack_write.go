@@ -3,7 +3,6 @@ package vcs
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha1"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -15,6 +14,7 @@ import (
 type packOptions struct {
 	window, depth int
 	ofs           bool
+	threads       int
 }
 
 func standardPack() packOptions { return packOptions{window: 10, depth: 32, ofs: true} }
@@ -187,6 +187,9 @@ func makeDelta(base, next []byte) []byte {
 	return deltaCopy(out, a-end, end)
 }
 func writeEntry(dst io.Writer, o object, base deltaBase, delta []byte, off int64, ofs bool) error {
+	return writePrepared(dst, o, base, delta, off, ofs, nil)
+}
+func writePrepared(dst io.Writer, o object, base deltaBase, delta []byte, off int64, ofs bool, compressed []byte) error {
 	var tag byte
 	data := o.data
 	if delta != nil {
@@ -221,12 +224,16 @@ func writeEntry(dst io.Writer, o object, base deltaBase, delta []byte, off int64
 		header = appendDistance(header, uint64(off-base.offset))
 	} else if tag == 7 {
 		ref, err := hex.DecodeString(base.id)
-		if err != nil || len(ref) != 20 {
+		if err != nil || len(ref) != 20 && len(ref) != 32 {
 			return errPack
 		}
 		header = append(header, ref...)
 	}
 	if _, err := dst.Write(header); err != nil {
+		return err
+	}
+	if compressed != nil {
+		_, err := dst.Write(compressed)
 		return err
 	}
 	return deflate(dst, nil, data)
@@ -255,7 +262,7 @@ func (r *repo) writePack(dst io.Writer, ids []string, opt packOptions, records *
 		return nil, errors.New("too many packed objects")
 	}
 	buf := bufio.NewWriterSize(dst, 64<<10)
-	sink := &packSink{out: buf, sum: sha1.New()}
+	sink := &packSink{out: buf, sum: hashFor(r.hashSize())}
 	if records != nil {
 		sink.crc = crc32.NewIEEE()
 	}
@@ -263,27 +270,90 @@ func (r *repo) writePack(dst io.Writer, ids []string, opt packOptions, records *
 		return nil, err
 	}
 	window := deltaWindow{opt: opt}
+	workers := opt.threads
+	if workers == 0 {
+		workers = r.workers("pack", "threads")
+	}
+	// Delta selection stays in input order. Negative offsets reference a
+	// preceding entry in this batch until the writer knows its exact offset.
+	type pending struct {
+		id    string
+		obj   object
+		base  deltaBase
+		delta []byte
+		zip   bytes.Buffer
+		off   int64
+	}
+	batch := make([]pending, 0, workers*2)
+	buffered := 0
+	flush := func() error {
+		if len(batch) > 1 && workers > 1 {
+			if e := parallel(len(batch), workers, func(i int) error {
+				job := &batch[i]
+				raw := job.obj.data
+				if job.delta != nil {
+					raw = job.delta
+				}
+				return deflate(&job.zip, nil, raw)
+			}); e != nil {
+				return e
+			}
+		}
+		resolve := func(off int64) int64 {
+			if off < 0 {
+				return batch[-1-off].off
+			}
+			return off
+		}
+		for i := range batch {
+			item := &batch[i]
+			item.off = sink.n
+			item.base.offset = resolve(item.base.offset)
+			if records != nil {
+				sink.crc.Reset()
+			}
+			if e := writePrepared(sink, item.obj, item.base, item.delta, item.off, opt.ofs, item.zip.Bytes()); e != nil {
+				return e
+			}
+			if records != nil {
+				*records = append(*records, packRecord{item.id, item.off, sink.crc.Sum32()})
+			}
+		}
+		for i := range window.bases {
+			base := &window.bases[i]
+			base.offset = resolve(base.offset)
+		}
+		clear(batch)
+		batch = batch[:0]
+		buffered = 0
+		return nil
+	}
 	for _, id := range ids {
-		obj, err := r.read(id)
-		if err != nil {
-			return nil, err
+		obj, e := r.read(id)
+		if e != nil {
+			return nil, e
+		}
+		if len(batch) > 0 && buffered+len(obj.data) > 16<<20 {
+			if e = flush(); e != nil {
+				return nil, e
+			}
 		}
 		base, delta := window.choose(obj)
-		start := sink.n
-		if records != nil {
-			sink.crc.Reset()
-		}
-		if err = writeEntry(sink, obj, base, delta, start, opt.ofs); err != nil {
-			return nil, err
-		}
-		if records != nil {
-			*records = append(*records, packRecord{id, start, sink.crc.Sum32()})
-		}
 		depth := 0
 		if delta != nil {
 			depth = base.depth + 1
 		}
-		window.add(deltaBase{id, obj, start, depth})
+		batch = append(batch, pending{id: id, obj: obj, base: base, delta: delta})
+		buffered += len(obj.data)
+		window.add(deltaBase{id, obj, -int64(len(batch)), depth})
+		if len(batch) == cap(batch) || buffered >= 16<<20 || workers == 1 {
+			if e = flush(); e != nil {
+				return nil, e
+			}
+		}
+	}
+	if err := flush(); err != nil {
+		return nil, err
 	}
 	digest := sink.sum.Sum(nil)
 	if _, err := buf.Write(digest); err != nil {

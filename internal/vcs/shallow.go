@@ -25,7 +25,7 @@ func parseBoundary(raw []byte) (boundary, error) {
 		if len(raw) == 0 {
 			break
 		}
-		if !validOID(id) || id == zeroID {
+		if !validOID(id) || isZero(id) {
 			return nil, errors.New("invalid shallow boundary")
 		}
 		b[id] = true
@@ -382,7 +382,7 @@ func (b boundary) readChanges(src io.Reader, old boundary, end int) error {
 			return nil
 		}
 		action, id, ok := strings.Cut(strings.TrimSuffix(string(row), "\n"), " ")
-		if !ok || kind != dataPacket || !validOID(id) || id == zeroID || seen[id] {
+		if !ok || kind != dataPacket || !validOID(id) || isZero(id) || seen[id] {
 			return errProtocol
 		}
 		seen[id] = true
@@ -415,7 +415,7 @@ func (d *depthNegotiation) option(line string) (bool, error) {
 		}
 		d.filter = v
 	case "shallow":
-		if !validOID(v) || v == zeroID {
+		if !validOID(v) || isZero(v) {
 			return true, errProtocol
 		}
 		if d.old == nil {

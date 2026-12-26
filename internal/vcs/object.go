@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
-	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -38,7 +37,7 @@ type commit struct {
 const maxObject = 512 << 20
 
 func validOID(s string) bool {
-	if len(s) != 40 {
+	if len(s) != 40 && len(s) != 64 {
 		return false
 	}
 	_, err := hex.DecodeString(s)
@@ -50,12 +49,7 @@ func (o object) header() []byte {
 	b = strconv.AppendInt(b, int64(len(o.data)), 10)
 	return append(b, 0)
 }
-func (o object) id() string {
-	h := sha1.New()
-	h.Write(o.header())
-	h.Write(o.data)
-	return hex.EncodeToString(h.Sum(nil))
-}
+func (o object) id() string                 { return o.oid(20) }
 func (r *repo) objectPath(id string) string { return r.file("objects/" + id[:2] + "/" + id[2:]) }
 
 var compressors sync.Pool
@@ -87,7 +81,7 @@ func (r *repo) put(o object) (string, error) {
 	if len(o.data) > maxObject {
 		return "", errors.New("object size limit exceeded")
 	}
-	id := o.id()
+	id := r.oid(o)
 	found, err := r.hasObject(id)
 	if err != nil {
 		return "", err
@@ -135,7 +129,7 @@ func (r *repo) read(id string) (object, error) {
 	return o, err
 }
 func (r *repo) readLocal(id string) (object, error) {
-	if !validOID(id) {
+	if !r.validID(id) {
 		return object{}, fmt.Errorf("invalid object ID %q", id)
 	}
 	if r.packs != nil {
@@ -151,7 +145,7 @@ func (r *repo) readLocal(id string) (object, error) {
 }
 func (r *repo) checkedPacked(id string) (object, error) {
 	o, err := r.packedObject(id)
-	if err == nil && o.id() != id {
+	if err == nil && r.oid(o) != id {
 		return object{}, fmt.Errorf("pack checksum mismatch for %s", id)
 	}
 	return o, err
@@ -189,7 +183,7 @@ func (r *repo) readLoose(id string) (object, error) {
 		return object{}, fmt.Errorf("trailing data in object %s", id)
 	}
 	o := object{kind, data}
-	if o.id() != id {
+	if r.oid(o) != id {
 		return object{}, fmt.Errorf("corrupt object %s", id)
 	}
 	return o, nil
@@ -215,7 +209,7 @@ func (r *repo) resolve(name string) (string, error) {
 			return "", err
 		}
 		id, _, _ := strings.Cut(string(data), "\t")
-		if !validOID(id) {
+		if !r.validID(id) {
 			return "", errors.New("invalid FETCH_HEAD")
 		}
 		return id, nil
@@ -235,7 +229,7 @@ func (r *repo) resolve(name string) (string, error) {
 			return "", err
 		}
 		id := strings.TrimSpace(string(b))
-		if !validOID(id) {
+		if !r.validID(id) {
 			return "", fmt.Errorf("invalid %s", name)
 		}
 		return id, nil
@@ -292,29 +286,41 @@ func (r *repo) resolve(name string) (string, error) {
 			return id, nil
 		}
 	}
-	if len(name) >= 4 && len(name) <= 40 && strings.Trim(name, "0123456789abcdefABCDEF") == "" {
+	if len(name) >= 4 && len(name) <= 2*r.hashSize() && strings.Trim(name, "0123456789abcdefABCDEF") == "" {
 		name = strings.ToLower(name)
 		matches := map[string]bool{}
+		if len(name) == r.hashSize()*2 {
+			ok, err := r.hasObject(name)
+			if err != nil {
+				return "", err
+			}
+			if ok || r.promised(name) {
+				return name, nil
+			}
+		}
 		files, _ := os.ReadDir(r.file("objects/" + name[:2]))
 		for _, file := range files {
 			id := name[:2] + file.Name()
-			if validOID(id) && strings.HasPrefix(id, name) {
+			if r.validID(id) && strings.HasPrefix(id, name) {
 				matches[id] = true
 			}
 		}
-		if len(name) != 40 || len(matches) == 0 {
+		if len(name) != 2*r.hashSize() || len(matches) == 0 {
 			if err := r.loadPacks(); err != nil {
 				return "", err
 			}
+			prefix, _ := hex.DecodeString(name + strings.Repeat("0", 2*r.hashSize()-len(name)))
 			for _, p := range r.packs {
 				lo, hi := p.bucket(hexByte(name))
+				lo += sort.Search(hi-lo, func(i int) bool { return bytes.Compare(p.oid(lo+i), prefix) >= 0 })
 				for i := lo; i < hi; i++ {
 					id := hex.EncodeToString(p.oid(i))
-					if strings.HasPrefix(id, name) {
-						matches[id] = true
-						if len(matches) > 1 {
-							break
-						}
+					if !strings.HasPrefix(id, name) {
+						break
+					}
+					matches[id] = true
+					if len(matches) > 1 {
+						break
 					}
 				}
 			}
@@ -374,7 +380,7 @@ func decodeCommit(o object) (commit, error) {
 		case "committer":
 			c.committer = v
 		case "parent":
-			if !validOID(v) {
+			if !validOID(v) || len(v) != len(c.tree) {
 				return c, errors.New("bad parent")
 			}
 			c.parents = append(c.parents, v)
@@ -398,20 +404,22 @@ func (r *repo) getCommit(id string) (commit, error) {
 	return c, err
 }
 
-func decodeTree(data []byte) (snapshot, error) {
+func decodeTree(data []byte) (snapshot, error) { return (&repo{}).decodeTree(data) }
+func (r *repo) decodeTree(data []byte) (snapshot, error) {
+	n := r.hashSize()
 	out := snapshot{}
 	for len(data) > 0 {
 		raw, tail, ok := bytes.Cut(data, []byte{0})
 		mode, name, sep := strings.Cut(string(raw), " ")
 		m, err := strconv.ParseUint(mode, 8, 32)
-		if !ok || !sep || err != nil || len(tail) < 20 || strings.Contains(name, "/") || safeName(name) != nil {
+		if !ok || !sep || err != nil || len(tail) < n || strings.Contains(name, "/") || safeName(name) != nil {
 			return nil, errors.New("invalid tree entry")
 		}
 		if _, ok := out[name]; ok {
 			return nil, fmt.Errorf("duplicate tree entry %q", name)
 		}
-		out[name] = entry{uint32(m), hex.EncodeToString(tail[:20])}
-		data = tail[20:]
+		out[name] = entry{uint32(m), hex.EncodeToString(tail[:n])}
+		data = tail[n:]
 	}
 	return out, nil
 }
@@ -459,7 +467,7 @@ func (r *repo) writeTree(files snapshot) (string, error) {
 	for _, name := range treeOrder(tree) {
 		e := tree[name]
 		oid, err := hex.DecodeString(e.id)
-		if err != nil || len(oid) != 20 {
+		if err != nil || len(oid) != r.hashSize() {
 			return "", errors.New("bad tree object ID")
 		}
 		fmt.Fprintf(&buf, "%o %s\x00", e.mode, name)
@@ -489,7 +497,7 @@ func (r *repo) files(id string) (snapshot, error) {
 		if o.kind != "tree" {
 			return errors.New("expected subtree")
 		}
-		sub, err := decodeTree(o.data)
+		sub, err := r.decodeTree(o.data)
 		if err != nil {
 			return err
 		}

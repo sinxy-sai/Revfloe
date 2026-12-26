@@ -61,6 +61,11 @@ func parseLog(data []byte) ([]logEntry, error) {
 }
 
 func (r *repo) logEnabled(ref string) bool {
+	if r.tables {
+		if _, e := r.refBytes("logs/" + ref); e == nil {
+			return true
+		}
+	}
 	if exists(r.file("logs/" + ref)) {
 		return true
 	}
@@ -103,7 +108,7 @@ func (r *repo) appendLog(ref, old, next, msg string, force bool) error {
 	if strings.ContainsAny(who, "\x00\t\r\n") || strings.ContainsRune(msg, 0) {
 		return errors.New("invalid reflog identity or message")
 	}
-	line := logEntry{old: logID(old), new: logID(next), identity: who, message: strings.Join(strings.Fields(msg), " ")}.line()
+	line := logEntry{old: r.logOID(old), new: r.logOID(next), identity: who, message: strings.Join(strings.Fields(msg), " ")}.line()
 	return r.setMeta(c.Name, append(bytes.Clone(c.After.data), line...))
 }
 
@@ -138,7 +143,7 @@ func (r *repo) update(ref, old, next, msg string) error {
 }
 
 func (r *repo) moveRef(ref, old, next, msg string, follow bool) error {
-	if !validOID(next) {
+	if !r.validID(next) {
 		return errors.New("invalid target object id")
 	}
 	if err := r.expectRef(ref, old); err != nil {
@@ -169,7 +174,7 @@ func (r *repo) setHead(ref, old, next, msg string) error {
 	}
 	data := "ref: " + ref
 	if ref == "HEAD" {
-		if !validOID(next) {
+		if !r.validID(next) {
 			return errors.New("invalid detached HEAD")
 		}
 		data = next
@@ -195,6 +200,20 @@ func (r *repo) setHead(ref, old, next, msg string) error {
 }
 
 func (r *repo) logNames() ([]string, error) {
+	if r.tables {
+		t, e := r.refStack()
+		if e != nil {
+			return nil, e
+		}
+		seen := map[string]bool{}
+		for k := range t.logs {
+			name, _, _ := strings.Cut(k, "\x00")
+			if validRef(name) == nil {
+				seen[name] = true
+			}
+		}
+		return keys(seen), nil
+	}
 	root := r.file("logs")
 	if !exists(root) {
 		return nil, nil
@@ -243,6 +262,12 @@ func (r *repo) logName(name string) (string, error) {
 		if validRef(ref) != nil {
 			continue
 		}
+		if r.tables {
+			if _, e := r.refBytes("logs/" + ref); e == nil {
+				return ref, nil
+			}
+			continue
+		}
 		p, err := r.txPath("logs/"+ref, false)
 		if err != nil {
 			return "", err
@@ -257,6 +282,13 @@ func (r *repo) logName(name string) (string, error) {
 func (r *repo) readLog(ref string) ([]logEntry, error) {
 	if err := validRef(ref); err != nil {
 		return nil, err
+	}
+	if r.tables {
+		raw, err := r.refBytes("logs/" + ref)
+		if err != nil {
+			return nil, err
+		}
+		return parseLog(raw)
 	}
 	path, err := r.txPath("logs/"+ref, false)
 	if err != nil {
@@ -349,7 +381,7 @@ func (r *repo) resolveLog(s string) (string, error) {
 		if n >= 0 && n < len(entries) {
 			return entries[len(entries)-1-n].new, nil
 		}
-		if n == len(entries) && n > 0 && entries[0].old != zeroID {
+		if n == len(entries) && n > 0 && entries[0].old != r.zero() {
 			return entries[0].old, nil
 		}
 	} else {
@@ -363,7 +395,7 @@ func (r *repo) resolveLog(s string) (string, error) {
 			}
 		}
 		if len(entries) > 0 {
-			if entries[0].old != zeroID {
+			if entries[0].old != r.zero() {
 				return entries[0].old, nil
 			}
 			return entries[0].new, nil
@@ -405,7 +437,7 @@ func (r *repo) previousCheckout(expr string) (string, string, error) {
 				return src, id, nil
 			}
 		}
-		if e.old != zeroID {
+		if e.old != r.zero() {
 			return "", e.old, nil
 		}
 	}

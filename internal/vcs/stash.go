@@ -367,7 +367,7 @@ func (r *repo) stashCommand(a []string, opt options, w io.Writer) error {
 		return r.deleteRefs(map[string]string{stashRef: head})
 	}
 	log = append(log[:pos], log[pos+1:]...)
-	old := zeroID
+	old := r.zero()
 	var raw strings.Builder
 	for _, e := range log {
 		e.old = old

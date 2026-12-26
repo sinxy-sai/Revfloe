@@ -2,7 +2,6 @@ package vcs
 
 import (
 	"bytes"
-	"crypto/sha1"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -28,6 +27,9 @@ type namedRecord struct {
 }
 
 type index struct {
+	width       int
+	sparse      bool
+	compact     bool
 	sparseTrees []string
 	raw         []byte
 	version     uint32
@@ -92,7 +94,7 @@ func (r *repo) readIndex() (*index, error) {
 		if e != nil || n < 2 || n > 4 {
 			return nil, fmt.Errorf("unsupported index version: %s", value)
 		}
-		return &index{version: uint32(n), entries: map[string][]record{}}, nil
+		return &index{width: r.hashSize(), sparse: r.boolean("index", "sparse", false), version: uint32(n), entries: map[string][]record{}}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -130,26 +132,26 @@ func appendPrefix(dst []byte, n int) []byte {
 	}
 	return append(dst, buf[i:]...)
 }
-func parseRecord(buf []byte, version uint32, prev string) (namedRecord, int, error) {
+func parseRecord(buf []byte, version uint32, prev string, width int) (namedRecord, int, error) {
 	var item namedRecord
 	bad := errors.New("invalid or truncated index entry")
-	if len(buf) < 62 {
+	if len(buf) < 42+width {
 		return item, 0, bad
 	}
 	for i := range item.stat {
 		item.stat[i] = be.Uint32(buf[4*i:])
 	}
 	item.mode = item.stat[6]
-	item.id = hex.EncodeToString(buf[40:60])
-	flags := be.Uint16(buf[60:])
+	item.id = hex.EncodeToString(buf[40 : 40+width])
+	flags := be.Uint16(buf[40+width:])
 	item.stage = int(flags >> 12 & 3)
 	item.assume = flags&0x8000 != 0
-	p := 62
+	p := 42 + width
 	if flags&0x4000 != 0 {
-		if version < 3 || len(buf) < 64 {
+		if version < 3 || len(buf) < p+2 {
 			return item, 0, bad
 		}
-		ext := be.Uint16(buf[62:])
+		ext := be.Uint16(buf[p:])
 		if ext&^0x6000 != 0 {
 			return item, 0, errors.New("unknown extended index flags")
 		}
@@ -195,6 +197,9 @@ type indexParts struct {
 }
 
 func parseIndex(data []byte, legacy, skipHash bool) (indexParts, error) {
+	return parseIndexSize(data, legacy, skipHash, 20)
+}
+func parseIndexSize(data []byte, legacy, skipHash bool, width int) (indexParts, error) {
 	var parts indexParts
 	if len(data) < 12 || string(data[:4]) != "DIRC" {
 		return parts, errors.New("invalid Git index header")
@@ -207,7 +212,7 @@ func parseIndex(data []byte, legacy, skipHash bool) (indexParts, error) {
 	n := be.Uint32(data[8:])
 	pos, prev := 12, ""
 	for i := uint32(0); i < n; i++ {
-		item, size, err := parseRecord(data[pos:], v, prev)
+		item, size, err := parseRecord(data[pos:], v, prev, width)
 		if err != nil {
 			return parts, fmt.Errorf("index entry %d: %w", i, err)
 		}
@@ -218,12 +223,12 @@ func parseIndex(data []byte, legacy, skipHash bool) (indexParts, error) {
 	if pos == len(data) && legacy && v == 2 {
 		return parts, nil
 	}
-	end := len(data) - sha1.Size
+	end := len(data) - width
 	if pos > end {
 		return parts, errors.New("index checksum missing")
 	}
-	sum := sha1.Sum(data[:end])
-	if !bytes.Equal(sum[:], data[end:]) && !(skipHash && bytes.Equal(data[end:], make([]byte, sha1.Size))) {
+	sum := checksum(width, data[:end])
+	if !bytes.Equal(sum[:], data[end:]) && !(skipHash && bytes.Equal(data[end:], make([]byte, width))) {
 		return parts, errors.New("index checksum mismatch")
 	}
 	seen := map[string]bool{}
@@ -240,7 +245,7 @@ func parseIndex(data []byte, legacy, skipHash bool) (indexParts, error) {
 		stop := pos + 8 + int(size)
 		switch sig {
 		case "link":
-			if size < sha1.Size {
+			if size < uint64(width) {
 				return parts, errors.New("invalid split index link")
 			}
 			parts.link = data[pos+8 : stop]
@@ -251,7 +256,7 @@ func parseIndex(data []byte, legacy, skipHash bool) (indexParts, error) {
 			parts.sparse = true
 		case "REUC":
 			var err error
-			parts.undo, err = readResolveUndo(data[pos+8 : stop])
+			parts.undo, err = readResolveUndo(data[pos+8:stop], width)
 			if err != nil {
 				return parts, err
 			}
@@ -277,14 +282,14 @@ func checkRecord(e record) error {
 	default:
 		return fmt.Errorf("invalid index mode %06o", e.mode)
 	}
-	if !validOID(e.id) || e.id == zeroID {
+	if !validOID(e.id) || isZero(e.id) {
 		return errors.New("invalid index object")
 	}
 	return nil
 }
 
 func (r *repo) decodeIndex(data []byte) (*index, error) {
-	parts, err := parseIndex(data, filepath.Base(r.dir) == metadata, r.boolean("index", "skiphash", false))
+	parts, err := parseIndexSize(data, filepath.Base(r.dir) == metadata, r.boolean("index", "skiphash", false), r.hashSize())
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +299,7 @@ func (r *repo) decodeIndex(data []byte) (*index, error) {
 			return nil, err
 		}
 	}
-	idx := &index{raw: data, version: parts.version, entries: map[string][]record{}, extra: parts.extra, undo: parts.undo}
+	idx := &index{width: r.hashSize(), sparse: parts.sparse || r.boolean("index", "sparse", false), raw: data, version: parts.version, entries: map[string][]record{}, extra: parts.extra, undo: parts.undo}
 	last := ""
 	for _, item := range parts.records {
 		name := item.name
@@ -338,6 +343,10 @@ func (r *repo) decodeIndex(data []byte) (*index, error) {
 }
 
 func (idx *index) encode() ([]byte, error) {
+	width := idx.width
+	if width == 0 {
+		width = 20
+	}
 	v := idx.version
 	if v == 0 {
 		v = 2
@@ -358,13 +367,21 @@ func (idx *index) encode() ([]byte, error) {
 	data = be.AppendUint32(data, uint32(n))
 	prev := ""
 	for _, path := range keys(idx.entries) {
-		if err := safeName(path); err != nil {
+		records := idx.entries[path]
+		dir := idx.compact && len(records) == 1 && records[0].mode == 040000 && records[0].skip && strings.HasSuffix(path, "/")
+		checked := path
+		if dir {
+			checked = strings.TrimSuffix(path, "/")
+		}
+		if err := safeName(checked); err != nil {
 			return nil, err
 		}
-		records := idx.entries[path]
 		sort.Slice(records, func(i, j int) bool { return records[i].stage < records[j].stage })
 		for i, item := range records {
-			if err := checkRecord(item); err != nil {
+			if len(item.id) != 2*width || !validOID(item.id) || isZero(item.id) {
+				return nil, errors.New("wrong index object format")
+			}
+			if err := checkRecord(item); err != nil && !dir {
 				return nil, err
 			}
 			if i > 0 && (records[0].stage == 0 || records[i-1].stage == item.stage) {
@@ -408,14 +425,27 @@ func (idx *index) encode() ([]byte, error) {
 	}
 	data = idx.appendResolveUndo(data)
 	data = append(data, idx.extra...)
-	sum := sha1.Sum(data)
+	if idx.compact {
+		data = append(data, "sdir\x00\x00\x00\x00"...)
+	}
+	sum := checksum(width, data)
 	return append(data, sum[:]...), nil
 }
 func (r *repo) saveIndex(idx *index) error {
 	if err := r.checkIndexPaths(idx); err != nil {
 		return err
 	}
-	raw, err := idx.encode()
+	idx.width = r.hashSize()
+	disk, err := r.compactIndex(idx)
+	if err != nil {
+		return err
+	}
+	if disk.compact {
+		if err = r.sparseCache(disk); err != nil {
+			return err
+		}
+	}
+	raw, err := disk.encode()
 	if err != nil {
 		return err
 	}

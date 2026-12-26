@@ -55,12 +55,22 @@ func (r *repo) repositoryExtensions() error {
 			switch k {
 			case "worktreeconfig", "noop":
 			case "objectformat":
-				if v != "sha1" {
-					return errors.New("only SHA-1 objects are supported")
+				switch v {
+				case "sha1":
+					r.sha256 = false
+				case "sha256":
+					r.sha256 = true
+				default:
+					return errors.New("unsupported object format")
 				}
 			case "refstorage":
-				if v != "files" {
-					return errors.New("only files-based refs are supported")
+				switch v {
+				case "files":
+					r.tables = false
+				case "reftable":
+					r.tables = true
+				default:
+					return errors.New("unsupported reference format")
 				}
 			case "partialclone":
 				r.promisor = v
@@ -106,7 +116,7 @@ func (r *repo) promised(id string) bool {
 				if err != nil || o.kind != "tree" {
 					continue
 				}
-				entries, err := decodeTree(o.data)
+				entries, err := r.decodeTree(o.data)
 				if err != nil {
 					continue
 				}
@@ -190,7 +200,7 @@ func (r *repo) promisorCommand(args []string, w io.Writer) error {
 	if r.promisor == "" {
 		return errors.New("no promisor remote")
 	}
-	r.promised(zeroID)
+	r.promised(r.zero())
 	var ids []string
 	for _, id := range keys(r.promises) {
 		ok, err := r.hasObject(id)

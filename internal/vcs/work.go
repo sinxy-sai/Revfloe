@@ -160,7 +160,7 @@ func (r *repo) readWork(name string, prior entry, renormalize, check bool) (entr
 	if err != nil {
 		return entry{}, nil, err
 	}
-	return entry{mode, (object{"blob", data}).id()}, data, nil
+	return entry{mode, r.oid(object{"blob", data})}, data, nil
 }
 func (r *repo) disk(name string, prior entry) (entry, error) {
 	e, _, err := r.readWork(name, prior, false, false)
@@ -499,6 +499,7 @@ func (r *repo) status(out io.Writer, opt options) error {
 		return err
 	}
 	r.attr = r.attributesFor(idx.attrSource(), fromWork)
+	monitor := r.statusMonitor()
 	changes := map[string]string{}
 	additions := snapshot{}
 	tracked := map[string]bool{}
@@ -512,7 +513,7 @@ func (r *repo) status(out io.Writer, opt options) error {
 		e := list[0].entry
 		disk := e
 		if !list[0].skip && !list[0].assume {
-			disk, err = r.disk(name, e)
+			disk, err = monitor.disk(r, name, e)
 			if err != nil {
 				return err
 			}
@@ -582,6 +583,9 @@ func (r *repo) status(out io.Writer, opt options) error {
 	})
 	if err != nil {
 		return err
+	}
+	if monitor != nil && (monitor.next.Token != monitor.previous.Token || len(monitor.next.Files) != monitor.hits || len(monitor.previous.Files) != monitor.hits) {
+		_ = writeCache(r.servicePath(monitorName, "clean"), monitor.next)
 	}
 	names := keys(changes)
 	if short {
@@ -999,7 +1003,7 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 		id := func(e entry) string {
 			s := e.id
 			if s == "" {
-				s = strings.Repeat("0", 40)
+				s = r.zero()
 			}
 			if opt.has("--binary") || opt.has("--full-index") {
 				return s

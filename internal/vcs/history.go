@@ -19,11 +19,11 @@ func (r *repo) ancestors(tip string) (map[string]int, error) {
 	for len(pending) > 0 {
 		id := pending[0]
 		pending = pending[1:]
-		c, err := r.getCommit(id)
+		parents, err := r.parentsOf(id)
 		if err != nil {
 			return nil, err
 		}
-		for _, parent := range c.parents {
+		for _, parent := range parents {
 			if _, ok := result[parent]; !ok {
 				result[parent] = result[id] + 1
 				pending = append(pending, parent)
@@ -69,11 +69,11 @@ func (r *repo) bestBases(tips []string, b string) ([]string, error) {
 		if _, ok := right[id]; !ok {
 			continue
 		}
-		c, err := r.getCommit(id)
+		parents, err := r.parentsOf(id)
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range c.parents {
+		for _, p := range parents {
 			older[p] = true
 		}
 	}

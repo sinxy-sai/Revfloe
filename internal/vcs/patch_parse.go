@@ -220,7 +220,7 @@ func parsePatch(raw string, o options) ([]filePatch, error) {
 			}
 			f.base, f.result, _ = strings.Cut(parts[1], "..")
 			for _, id := range []string{f.base, f.result} {
-				if len(id) < 4 || len(id) > 40 || strings.Trim(id, "0123456789abcdef") != "" {
+				if len(id) < 4 || len(id) > 64 || strings.Trim(id, "0123456789abcdef") != "" {
 					return nil, errPatch
 				}
 			}

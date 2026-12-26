@@ -217,6 +217,10 @@ func (r *repo) sparseCommand(a []string, opt options, w io.Writer) error {
 		}
 		if !skip {
 			after[name] = e
+		} else if _, wasPresent := before[name]; wasPresent {
+			for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+				r.emptyDirs = append(r.emptyDirs, dir)
+			}
 		}
 		changed[name] = true
 		idx.entries[name][0].stat = [10]uint32{}
@@ -234,7 +238,11 @@ func (r *repo) sparseCommand(a []string, opt options, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	settings := fmt.Sprintf("\n[core]\n\tsparseCheckout = %t\n\tsparseCheckoutCone = %t\n[index]\n\tsparse = false\n", sub != "disable", cone)
+	if opt.has("--sparse-index") && (!cone || opt.has("--no-sparse-index")) {
+		return errors.New("sparse index requires cone mode")
+	}
+	idx.sparse = cone && sub != "disable" && !opt.has("--no-sparse-index") && (idx.sparse || opt.has("--sparse-index"))
+	settings := fmt.Sprintf("\n[core]\n\tsparseCheckout = %t\n\tsparseCheckoutCone = %t\n[index]\n\tsparse = %t\n", sub != "disable", cone, idx.sparse)
 	var previous strings.Builder
 	section := ""
 	for _, row := range strings.SplitAfter(string(c.After.data), "\n") {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -171,7 +172,7 @@ func (r *repo) discardScratch() error {
 		if f.Name() == "replacement" && f.Type()&os.ModeSymlink != 0 {
 			continue
 		}
-		if !f.Type().IsRegular() || (!digestName(f.Name()) && f.Name() != "preparing" && f.Name() != "fence" && f.Name() != "replacement") {
+		if !f.Type().IsRegular() || (!digestName(f.Name()) && !parallelScratch(f.Name()) && f.Name() != "preparing" && f.Name() != "fence" && f.Name() != "replacement") {
 			return fmt.Errorf("unexpected transaction file %q", f.Name())
 		}
 	}
@@ -302,7 +303,7 @@ func (r *repo) verifyState(t *transaction, strict bool) error {
 	return nil
 }
 
-func (r *repo) install(c *change, forward bool) error {
+func (r *repo) install(c *change, forward bool, scratch string) error {
 	p, err := r.txPath(c.Name, c.Work)
 	if err != nil {
 		return err
@@ -330,7 +331,7 @@ func (r *repo) install(c *change, forward bool) error {
 	if err = mkdirDurable(filepath.Dir(p)); err != nil {
 		return err
 	}
-	temp := r.journal("replacement")
+	temp := r.journal(scratch)
 	if err = os.Remove(temp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -353,6 +354,8 @@ func priority(c *change) int {
 		return 0
 	case c.Name == "index":
 		return 1
+	case c.Name == tableList:
+		return 5
 	case c.Name == "HEAD":
 		return 4
 	case strings.HasPrefix(c.Name, "refs/"):
@@ -362,11 +365,52 @@ func priority(c *change) int {
 	}
 }
 
+func parallelScratch(name string) bool {
+	suffix, ok := strings.CutPrefix(name, "replacement-")
+	return ok && len(suffix) == 8 && strings.Trim(suffix, "0123456789abcdef") == ""
+}
 func (r *repo) applyTransaction(t *transaction, forward bool) error {
 	if err := r.verifyState(t, false); err != nil {
 		return err
 	}
-	for i := range t.Changes {
+	start := 0
+	if forward && r.onCheckpoint == nil && len(t.Changes) > 1 && t.Changes[0].Work {
+		n := r.workers("checkout", "workers")
+		minFiles := 32
+		if raw := r.setting("checkout", "thresholdforparallelism"); raw != "" {
+			if v, e := strconv.Atoi(raw); e == nil && v >= 0 {
+				minFiles = v
+			}
+		}
+		if n > 1 {
+			files := []*change{}
+			for _, c := range t.Changes {
+				if !c.Work || c.After.Hash == "" || c.After.Mode&os.ModeSymlink != 0 || c.Before.Mode&os.ModeSymlink != 0 {
+					break
+				}
+				files = append(files, c)
+			}
+			if len(files) >= minFiles && len(files) > 1 {
+				// Establish parent directories serially. Only regular worktree files
+				// are installed concurrently, never refs, links or index metadata.
+				r.paths()
+				for _, c := range files {
+					p, e := r.txPath(c.Name, true)
+					if e != nil {
+						return e
+					}
+					if e = mkdirDurable(filepath.Dir(p)); e != nil {
+						return e
+					}
+				}
+				if err := parallel(len(files), n, func(i int) error { return r.install(files[i], true, fmt.Sprintf("replacement-%08x", i)) }); err != nil {
+					return err
+				}
+				start = len(files)
+			}
+		}
+	}
+	for i := start; i < len(t.Changes); i++ {
 		k := i
 		if !forward {
 			k = len(t.Changes) - 1 - i
@@ -375,7 +419,7 @@ func (r *repo) applyTransaction(t *transaction, forward bool) error {
 		if c.Before.equal(c.After) {
 			continue
 		}
-		if err := r.install(c, forward); err != nil {
+		if err := r.install(c, forward, "replacement"); err != nil {
 			return err
 		}
 		r.checkpoint("applied:" + c.Name)

@@ -30,7 +30,7 @@ func packSettings(opts options) (packOptions, error) {
 		key    string
 		target *int
 		limit  int
-	}{{"--window", &opt.window, 256}, {"--depth", &opt.depth, maxPackDepth}} {
+	}{{"--window", &opt.window, 256}, {"--depth", &opt.depth, maxPackDepth}, {"--threads", &opt.threads, 32}} {
 		if opts.has(v.key) {
 			n, err := strconv.Atoi(opts[v.key])
 			if err != nil || n < 0 || n > v.limit {
@@ -106,10 +106,25 @@ func (r *repo) maintenance(cmd string, opt options, w io.Writer) error {
 			return nil
 		}
 	}
+	if !plan.full && (opt.has("-b") || opt.has("--write-bitmap-index")) {
+		return errors.New("bitmap requires repack -a")
+	}
 	if !plan.full && !plan.pruneOnly {
 		return r.incremental(plan, loose, w)
 	}
-	return r.compact(plan, loose, w)
+	if err = r.compact(plan, loose, w); err != nil {
+		return err
+	}
+	if !plan.dry && plan.expire >= 0 && len(r.shallow) == 0 && exists(r.file(graphPath)) {
+		if err = r.writeGraph(nil); err != nil {
+			return err
+		}
+	}
+	if !plan.dry && (opt.has("-b") || opt.has("--write-bitmap-index")) {
+		r.clearPacks()
+		return r.writeBitmap(false)
+	}
+	return nil
 }
 
 type retiredPack struct {
@@ -291,12 +306,27 @@ func (r *repo) compact(plan maintenancePlan, loose looseObjects, w io.Writer) er
 					return err
 				}
 			}
+			rebuild := exists(r.file(midxPath)) && len(retire) > 0
+			if rebuild {
+				if err = os.Remove(r.file(midxPath)); err != nil {
+					return err
+				}
+				if err = syncDir(filepath.Dir(r.file(midxPath))); err != nil {
+					return err
+				}
+			}
 			defer r.clearPacks()
 			for _, old := range retire {
 				if filepath.Base(old.base) == name || filepath.Base(old.base) == cruftName {
 					continue
 				}
 				if err = old.retire(); err != nil {
+					return err
+				}
+			}
+			if rebuild {
+				r.clearPacks()
+				if err = r.writeMulti(); err != nil {
 					return err
 				}
 			}

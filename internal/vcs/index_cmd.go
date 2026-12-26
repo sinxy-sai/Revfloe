@@ -115,6 +115,12 @@ func (r *repo) listFiles(opt options, args []string, out io.Writer) error {
 		}
 		return nil
 	}
+	if opt.has("--sparse") {
+		idx, err = r.compactIndex(idx)
+		if err != nil {
+			return err
+		}
+	}
 	unmerged := opt.has("-u") || opt.has("--unmerged")
 	for _, name := range keys(idx.entries) {
 		if !matches(name) {
@@ -211,7 +217,7 @@ func hashObject(name string, opt options, out io.Writer) error {
 		}
 	}
 	obj := object{kind, raw}
-	id := obj.id()
+	id := r.oid(obj)
 	if opt.has("-w") {
 		id, err = r.put(obj)
 		if err != nil {

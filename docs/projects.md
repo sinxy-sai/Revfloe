@@ -131,6 +131,6 @@ revfloe clone --git project.bundle copy
 revfloe bundle create changes.bundle v1.0..main
 ```
 
-`archive` 输出 TAR、压缩 TAR 或 ZIP，遵循 `export-ignore`，保留可执行位及符号链接信息。`bundle` 使用 Git bundle v2 或 `--version=3` 的 SHA-1 格式。增量包需要接收仓库已具备前置提交。`unbundle` 导入对象并列出引用，不移动现有分支。输出文件须使用新路径。两种格式都不包含独立存储的 LFS 内容或子仓库历史。
+`archive` 输出 TAR、压缩 TAR 或 ZIP，遵循 `export-ignore`，保留可执行位及符号链接信息。`bundle` 在 SHA-1 仓库默认使用 v2，也能用 `--version=3`。SHA-256 仓库使用 v3。增量包需要接收仓库已具备前置提交。`unbundle` 导入对象并列出引用，不移动现有分支。输出文件须使用新路径。两种格式都不包含独立存储的 LFS 内容或子仓库历史。
 
 更多细节见[命令参考](commands.md)、[兼容范围](compatibility.md)和[已知限制](limitations.md)。

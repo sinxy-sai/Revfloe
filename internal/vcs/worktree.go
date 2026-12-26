@@ -111,7 +111,7 @@ func (r *repo) worktreeList() ([]worktreeInfo, error) {
 			wt.missing = os.IsNotExist(err)
 			wt.locked = exists(filepath.Join(d, "locked"))
 		}
-		view := &repo{root: wt.root, dir: d, common: common}
+		view := &repo{tables: r.tables, sha256: r.sha256, root: wt.root, dir: d, common: common}
 		wt.branch, wt.head, err = view.head()
 		if err != nil {
 			return nil, err
@@ -136,6 +136,9 @@ func (r *repo) branchAvailable(ref string) error {
 	return nil
 }
 func (r *repo) addWorktree(dest, start string, opt options) error {
+	if r.tables {
+		return errors.New("linked reftable worktrees require separate stacks")
+	}
 	branch := opt["-b"]
 	if opt.has("--detach") && opt.has("-b") {
 		return errors.New("cannot create a branch when detaching")
@@ -217,7 +220,7 @@ func (r *repo) addWorktree(dest, start string, opt options) error {
 			os.RemoveAll(admin)
 		}
 	}()
-	child := &repo{dir: admin, root: root, common: common, shallow: r.shallow, promisor: r.promisor, filter: r.filter}
+	child := &repo{sha256: r.sha256, dir: admin, root: root, common: common, shallow: r.shallow, promisor: r.promisor, filter: r.filter}
 	for n, s := range map[string]string{"gitdir": filepath.ToSlash(marker), "commondir": "../..", "HEAD": id} {
 		if err = write(child.file(n), s+"\n"); err != nil {
 			return err
@@ -274,7 +277,7 @@ func (r *repo) worktreeCommand(a []string, opt options, w io.Writer) error {
 				label = "detached"
 			}
 			if opt.has("--porcelain") {
-				fmt.Fprintf(w, "worktree %s\nHEAD %s\n%s\n", filepath.ToSlash(t.root), logID(t.head), label)
+				fmt.Fprintf(w, "worktree %s\nHEAD %s\n%s\n", filepath.ToSlash(t.root), r.logOID(t.head), label)
 				if t.locked {
 					fmt.Fprintln(w, "locked")
 				}

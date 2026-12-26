@@ -1,6 +1,6 @@
 # 开发指南
 
-使用 Go 1.23 或更高版本。仓库根目录的 [go.mod](../go.mod) 声明模块路径。`golang.org/x/text` 用于 Unicode 规范化和编码转换。依赖版本与校验记录分别见 `go.mod` 和 `go.sum`。
+使用 Go 1.23 或更高版本。仓库根目录的 [go.mod](../go.mod) 声明模块路径。`golang.org/x/text` 用于 Unicode 规范化和编码转换。`github.com/fsnotify/fsnotify` 接收系统文件事件。依赖版本与校验记录分别见 `go.mod` 和 `go.sum`。
 
 ```sh
 go mod verify

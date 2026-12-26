@@ -22,6 +22,8 @@ project/
 └── notes.txt
 ```
 
+上图采用文件引用。选择 [Reftable](large-repositories.md) 时，引用和日志由 `reftable/tables.list` 列出的表提供。`objects/info/commit-graph`、`objects/pack/multi-pack-index` 和 `objects/pack/*.bitmap` 是可重建的辅助索引。
+
 上图展示可能出现的路径。刚初始化时尚无提交和分支文件，索引在写入暂存区时创建。程序读取 Git 生成的 `packed-refs`。Revfloe 与 Git 都能在 `objects/pack` 中写入 `.pack`、`.idx` 和用于保留不可达对象时间的 `.mtimes` 文件。
 
 ## 操作状态

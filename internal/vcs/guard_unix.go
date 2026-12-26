@@ -4,10 +4,12 @@ package vcs
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 )
 
+func detachService(c *exec.Cmd)  { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 func lockGuard(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) }
 
 func syncDir(path string) error {

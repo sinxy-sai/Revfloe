@@ -4,9 +4,14 @@ package vcs
 
 import (
 	"os"
+	"os/exec"
 	"syscall"
 	"unsafe"
 )
+
+func detachService(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000 | syscall.CREATE_NEW_PROCESS_GROUP}
+}
 
 var kernel = syscall.NewLazyDLL("kernel32.dll")
 

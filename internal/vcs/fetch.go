@@ -35,6 +35,9 @@ func (r *repo) advertiseRemote(name string, push bool) (*advertisement, error) {
 		if err != nil {
 			return nil, err
 		}
+		if a.local.hashName() != r.hashName() {
+			return nil, errors.New("object formats differ")
+		}
 		a.refs, a.head, err = a.local.publicRefs(!push)
 		if err != nil {
 			return nil, err
@@ -52,9 +55,17 @@ func (r *repo) advertiseRemote(name string, push bool) (*advertisement, error) {
 		if push {
 			service = receiveService
 		}
-		a.peer, err = r.connect(e, service)
+		if !push && r.bootstrap != nil {
+			a.peer, r.bootstrap = r.bootstrap, nil
+		} else {
+			a.peer, err = r.connect(e, service)
+		}
 		if err != nil {
 			return nil, err
+		}
+		if a.peer.algorithm() != r.hashName() {
+			a.close()
+			return nil, errors.New("object formats differ")
 		}
 		a.refs, a.head, a.peeled = a.peer.refs, a.peer.head, a.peer.peeled
 	}

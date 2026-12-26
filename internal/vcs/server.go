@@ -166,7 +166,7 @@ func (r *repo) publicRefs(includeHEAD bool) (map[string]string, string, error) {
 
 func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
 	if wireVersion == 2 {
-		return []byte(packet("version 2\n") + packet("agent=Revfloe/"+version+"\n") + packet("ls-refs=unborn\n") + packet("fetch=shallow filter\n") + packet("object-format=sha1\n") + "0000"), nil
+		return []byte(packet("version 2\n") + packet("agent=Revfloe/"+version+"\n") + packet("ls-refs=unborn\n") + packet("fetch=shallow filter\n") + packet("object-format="+r.hashName()+"\n") + "0000"), nil
 	}
 	upload := service == "git-upload-pack"
 	refs, head, err := r.publicRefs(upload)
@@ -180,12 +180,13 @@ func (r *repo) advertisement(service string, wireVersion int) ([]byte, error) {
 			caps += " symref=HEAD:" + head
 		}
 	}
+	caps += " object-format=" + r.hashName()
 	var out strings.Builder
 	if wireVersion == 1 {
 		out.WriteString(packet("version 1\n"))
 	}
 	if len(refs) == 0 {
-		refs["capabilities^{}"] = zeroID
+		refs["capabilities^{}"] = r.zero()
 	}
 	for i, name := range keys(refs) {
 		line := refs[name] + " " + name
@@ -223,24 +224,29 @@ func (r *repo) receiveRequest(body io.Reader, requireEOF bool) ([]byte, error) {
 	pack := false
 	err := readLines(body, func(line string) error {
 		if id, ok := strings.CutPrefix(line, "shallow "); ok && len(updates) == 0 {
-			if !validOID(id) || id == zeroID {
+			if !r.validID(id) || id == r.zero() {
 				return errProtocol
 			}
 			return nil
 		}
-		command, _, caps := strings.Cut(line, "\x00")
+		command, capsText, caps := strings.Cut(line, "\x00")
+		for _, cap := range strings.Fields(capsText) {
+			if alg, ok := strings.CutPrefix(cap, "object-format="); ok && alg != r.hashName() {
+				return errProtocol
+			}
+		}
 		if caps && len(updates) > 0 {
 			return errProtocol
 		}
 		fields := strings.Split(command, " ")
-		if len(fields) != 3 || !validOID(fields[0]) || !validOID(fields[1]) || !pushDestination(fields[2]) || seen[fields[2]] {
+		if len(fields) != 3 || !r.validID(fields[0]) || !r.validID(fields[1]) || !pushDestination(fields[2]) || seen[fields[2]] {
 			return errProtocol
 		}
 		u := refUpdate{old: fields[0], tip: fields[1], ref: fields[2]}
-		if u.old == zeroID {
+		if u.old == r.zero() {
 			u.old = ""
 		}
-		if u.tip == zeroID {
+		if u.tip == r.zero() {
 			u.tip = ""
 		}
 		if u.tip == "" && u.old == "" {

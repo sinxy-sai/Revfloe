@@ -6,7 +6,7 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `init [-b 分支] [目录]` | 创建工作仓库。`--git` 使用 .git，`--bare` 创建裸仓库 |
+| `init [-b 分支] [--object-format=sha256] [--ref-format=reftable] [目录]` | 创建工作仓库。`--git` 使用 .git，`--bare` 创建裸仓库 |
 | `clone [--git] [-o 名称] [-b 分支或标签] 源 [目录]` | 默认远端为 origin。可用 `--single-branch`、`--no-single-branch` 和 `--no-tags` |
 | `clone --depth 数量 源 [目录]` | [浅克隆](remotes.md)，还可按 `--shallow-since 日期` 或 `--shallow-exclude 引用` 选取历史 |
 | `config 键 [值]` | 读取或设置用户身份、日志、索引、`protocol.version` 及[换行与路径配置](working-tree.md) |
@@ -38,7 +38,7 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `clone --filter=blob:none --sparse 源 [目录]` | 延后下载文件对象，初次只检出根目录。也可选 `--filter=blob:limit=1m`、`--no-checkout`、`--recurse-submodules` |
 | `fetch --refetch [--filter 规则 或 --no-filter] [远端]` | 忽略本地已有提交重新请求对象 |
 | `promisor list`、`promisor fetch` | 列出或批量取回仍缺少的文件对象 |
-| `sparse-checkout init`、`set`、`add`、`list`、`reapply`、`disable` | 管理工作树中的可见目录，也支持 `--no-cone` 模式 |
+| `sparse-checkout init`、`set`、`add`、`list`、`reapply`、`disable` | 管理可见目录。支持 `--no-cone`，锥形模式可用 `--sparse-index` 和 `--no-sparse-index` |
 | `submodule add [-b 分支] 地址 [路径]` | 创建子仓库，暂存子模块配置和固定提交 |
 | `submodule update --init --recursive` | 初始化并检出指定提交。可用 `--remote`、`--no-fetch`，另有 `status`、`init` 和 `sync` |
 | `lfs track 模式`、`untrack`、`ls-files`、`status`、`fsck` | 管理追踪规则、指针和缓存内容 |
@@ -136,13 +136,21 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | --- | --- |
 | `count-objects [-v] [-H]` | 统计松散对象、打包条目、包数、容量和重复副本 |
 | `verify-pack [-v] [包索引...]` | 校验当前仓库的一个或多个包，省略路径时检查全部包。`-v` 按索引顺序显示 ID、偏移、CRC32 |
-| `repack [-a] [-d] [--dry-run]` | 默认只打包新增的松散对象。`-a` 合并普通包，`-d` 清理被替代的副本。支持 `--window` 和 `--depth` |
+| `commit-graph write [--append]`、`commit-graph verify` | 按 `--reachable` 或 `--stdin-commits` 建图，校验父节点、树、时间和代数 |
+| `multi-pack-index write [--bitmap]`、`verify`、`repack [--batch-size=16m]`、`expire` | 写入、验证、整合小包或清除冗余包 |
+| `bitmap write`、`bitmap verify` | 为单个完整包创建位图，或验证已有的单包和多包位图 |
+| `rev-list --use-bitmap-index --count [--objects] HEAD` | 对单个起点加速计数。`--test-bitmap HEAD` 检验目标位图 |
+| `pack-refs --all`、`refs optimize`、`refs verify` | 打包文件引用、合并 Reftable 栈或检查引用 |
+| `fsmonitor--daemon start`、`status`、`stop`、`run`、`query [2] [令牌]` | 启动、查询和停止文件监控，前台运行或输出变化路径 |
+| `maintenance run [--auto] [--task=任务]` | 按需运行维护，可重复选择任务，也可按 `--schedule` 选择任务组合 |
+| `maintenance start [--interval=1h]`、`status`、`stop` | 管理仓库内的后台维护进程 |
+| `repack [-a] [-d] [-b] [--dry-run]` | 默认只打包新增的松散对象。`-a` 合并普通包，`-d` 清理被替代的副本。`-b` 为全量包写位图。支持 `--window`、`--depth` 和 `--threads` |
 | `gc [--auto] [--dry-run] [--aggressive]` | 合并并回收对象。可用 `--no-prune` 保留所有对象或用 `--prune=日期` 指定截止时间 |
 | `prune [-n] [-v] [--expire 日期]` | 清理松散对象和重复副本。`-n` 只预览，`-v` 列出过期 ID |
 | `pack-objects --stdout` | 从标准输入读取完整对象 ID。`--revs` 按修订选择，`--all` 遍历所有引用。`--delta-base-offset` 生成偏移差分 |
 | `index-pack --stdin` | 接收二进制 Pack，验证并在当前仓库发布包和索引 |
 
-阅读[维护指南](maintenance.md)了解保留期、文件锁、备份和管道示例。
+[大仓库指南](large-repositories.md)介绍格式选择、索引、并行参数与任务配置。[维护指南](maintenance.md)介绍保留期、文件锁、备份和管道示例。
 
 ## 底层检查
 
@@ -152,8 +160,8 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `cat-file -p/-s/-t 对象` | 查看对象内容、大小或类型 |
 | `ls-files [-s] [-v] [-z] [路径...]` | 查看阶段与标志。`-u` 仅列冲突，`--resolve-undo` 查看解决记录，`--eol` 查看换行 |
 | `ls-tree [-r] 修订` | 查看目录树 |
-| `rev-parse 修订` | 解析 ID，也可通过 --git-dir、--show-toplevel 查询目录，--is-shallow-repository 检查浅仓库 |
+| `rev-parse 修订` | 解析 ID，也可通过 --git-dir、--show-toplevel 查询目录，--is-shallow-repository 检查浅仓库，`--show-object-format` 和 `--show-ref-format` 查询存储格式 |
 | `show-ref` | 列出引用和目标 ID |
-| `fsck [--full] [--no-reflogs]` | 检查 HEAD、引用、索引和引用日志的可达对象。`--full` 还校验所有普通松散对象和已索引的 Pack |
+| `fsck [--full] [--no-reflogs]` | 检查 HEAD、引用、索引和引用日志的可达对象。`--full` 还校验普通松散对象、已索引的 Pack 以及可用的提交图、多包索引和位图 |
 
 会改写文件或历史的命令先阅读[工作流](workflows.md)。

@@ -28,7 +28,7 @@ type byteReader interface {
 var errPack = errors.New("invalid or truncated Git pack")
 var kinds = []string{"", "commit", "tree", "blob", "tag"}
 
-func readEntryHeader(src byteReader, start int64) (packEntry, error) {
+func readEntryHeader(src byteReader, start int64, width int) (packEntry, error) {
 	var e packEntry
 	first, err := src.ReadByte()
 	if err != nil {
@@ -70,7 +70,7 @@ func readEntryHeader(src byteReader, start int64) (packEntry, error) {
 		}
 		e.byOffset = start - dist
 	case 7:
-		var id [20]byte
+		id := make([]byte, width)
 		if _, err = io.ReadFull(src, id[:]); err != nil {
 			return e, err
 		}
@@ -81,8 +81,8 @@ func readEntryHeader(src byteReader, start int64) (packEntry, error) {
 	e.size = int64(size)
 	return e, nil
 }
-func readPackEntry(src byteReader, start int64) (packEntry, error) {
-	e, err := readEntryHeader(src, start)
+func readPackEntry(src byteReader, start int64, width int) (packEntry, error) {
+	e, err := readEntryHeader(src, start, width)
 	if err != nil {
 		return e, err
 	}
@@ -244,6 +244,7 @@ func (c *packCache) add(k packKey, o object, depth int) {
 }
 
 type packDecoder struct {
+	width  int
 	file   *os.File
 	lookup func([]byte) int64
 	cache  *packCache
@@ -263,7 +264,7 @@ func (d *packDecoder) entry(off int64) (packEntry, error) {
 	if off < 12 {
 		return packEntry{}, errPack
 	}
-	return readPackEntry(d.seek(off), off)
+	return readPackEntry(d.seek(off), off, d.width)
 }
 
 // Follow only the headers down the delta chain. Inflate each patch on the
@@ -285,7 +286,7 @@ func (d *packDecoder) at(off int64, level int) (object, int, error) {
 			break
 		}
 		src := d.seek(off)
-		e, err := readEntryHeader(src, off)
+		e, err := readEntryHeader(src, off, d.width)
 		if err != nil {
 			return object{}, 0, err
 		}
@@ -339,7 +340,7 @@ func (r *repo) packedObject(id string) (object, error) {
 		return object{}, err
 	}
 	defer f.Close()
-	d := packDecoder{file: f, lookup: p.find, cache: r.packCache}
+	d := packDecoder{width: r.hashSize(), file: f, lookup: p.find, cache: r.packCache}
 	obj, _, err := d.at(off, 0)
 	return obj, err
 }
