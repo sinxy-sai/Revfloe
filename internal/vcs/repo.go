@@ -15,7 +15,13 @@ import (
 
 const metadata = ".revfloe"
 
+var errNoRepo = errors.New("no Revfloe or Git repository")
+
 type repo struct {
+	pathRules *pathPolicy
+	settings  map[string]string
+	attr      *attributeSource
+
 	tx           *transaction
 	onCheckpoint func(string)
 	root         string
@@ -27,7 +33,6 @@ type repo struct {
 func exists(p string) bool              { _, err := os.Lstat(p); return err == nil }
 func isDir(p string) bool               { st, err := os.Stat(p); return err == nil && st.IsDir() }
 func (r *repo) file(name string) string { return filepath.Join(r.dir, filepath.FromSlash(name)) }
-func (r *repo) work(name string) string { return filepath.Join(r.root, filepath.FromSlash(name)) }
 
 func canonical(p string) (string, error) {
 	abs, err := filepath.Abs(p)
@@ -44,32 +49,16 @@ func key(s string) string {
 	return s
 }
 
-func reserved(name string) bool {
-	return strings.EqualFold(name, ".git") || strings.EqualFold(name, metadata)
-}
-
-func safeName(name string) error {
-	if !filepath.IsLocal(filepath.FromSlash(name)) || strings.ContainsAny(name, "\\:\x00\r\n") {
-		return fmt.Errorf("unsafe path %q", name)
-	}
-	for _, p := range strings.Split(name, "/") {
-		if p == "" || p == "." || p == ".." || reserved(p) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
-			return fmt.Errorf("unsafe path %q", name)
-		}
-	}
-	return nil
-}
-
 func validRef(name string) error {
 	if name == "HEAD" {
 		return nil
 	}
-	if !strings.HasPrefix(name, "refs/") || safeName(name) != nil || strings.ContainsAny(name, " ~^?*[\t") ||
+	if !filepath.IsLocal(filepath.FromSlash(name)) || !strings.HasPrefix(name, "refs/") || safeName(name) != nil || strings.ContainsAny(name, " ~^?*[\t") ||
 		strings.Contains(name, "..") || strings.Contains(name, "@{") {
 		return fmt.Errorf("invalid ref %q", name)
 	}
 	for _, p := range strings.Split(name, "/") {
-		if strings.HasPrefix(p, ".") || strings.HasSuffix(p, ".lock") {
+		if strings.HasPrefix(p, ".") || strings.HasSuffix(p, ".lock") || strings.HasSuffix(p, ".") {
 			return fmt.Errorf("invalid ref %q", name)
 		}
 	}
@@ -149,6 +138,12 @@ func initRepo(path, branch string, bare, native bool) (*repo, error) {
 		}
 	}
 	config := fmt.Sprintf("[core]\n\trepositoryformatversion = 0\n\tbare = %t\n\tfilemode = %t\n", bare, runtime.GOOS != "windows")
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		config += "\tignorecase = true\n"
+	}
+	if runtime.GOOS == "darwin" {
+		config += "\tprecomposeunicode = true\n"
+	}
 	if err = write(r.file("config"), config); err != nil {
 		return nil, err
 	}
@@ -201,7 +196,7 @@ func discover(path string, walk, recovery bool) (*repo, error) {
 		}
 		parent := filepath.Dir(p)
 		if !walk || parent == p {
-			return nil, fmt.Errorf("no Revfloe or Git repository at %s", path)
+			return nil, fmt.Errorf("%w at %s", errNoRepo, path)
 		}
 		p = parent
 	}
@@ -222,7 +217,11 @@ func configValue(file, section, field string) string {
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
-		if ok && current == section && strings.EqualFold(strings.TrimSpace(k), field) {
+		if !ok && strings.EqualFold(strings.TrimSpace(k), field) {
+			ok = true
+			v = "true"
+		}
+		if ok && (current == section || !strings.Contains(section, "\"") && strings.EqualFold(current, section)) && strings.EqualFold(strings.TrimSpace(k), field) {
 			value = strings.Trim(strings.TrimSpace(v), "\"")
 		}
 	}
@@ -230,21 +229,63 @@ func configValue(file, section, field string) string {
 }
 
 func (r *repo) config(section, field string) string {
-	return configValue(r.file("config"), section, field)
+	config := r.file("config")
+	if section != "extensions" && strings.EqualFold(configValue(config, "extensions", "worktreeconfig"), "true") {
+		if v := configValue(r.file("config.worktree"), section, field); v != "" {
+			return v
+		}
+	}
+	return configValue(config, section, field)
 }
 
 func (r *repo) setting(section, name string) string {
-	if v := r.config(section, name); v != "" {
+	if r.settings == nil {
+		r.settings = map[string]string{}
+	}
+	key := section + "\x00" + name
+	if v, ok := r.settings[key]; ok {
 		return v
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+	value := r.config(section, name)
+	if value == "" {
+		for _, p := range configPaths() {
+			if value = configValue(p, section, name); value != "" {
+				break
+			}
+		}
 	}
-	if v := configValue(filepath.Join(home, ".gitconfig"), section, name); v != "" {
-		return v
+	r.settings[key] = value
+	return value
+}
+
+func configHome() string {
+	if p := os.Getenv("XDG_CONFIG_HOME"); p != "" {
+		return p
 	}
-	return configValue(filepath.Join(home, ".config", "git", "config"), section, name)
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config")
+}
+
+func configPaths() []string {
+	files := []string{}
+	if override, ok := os.LookupEnv("GIT_CONFIG_GLOBAL"); ok {
+		if override != "" {
+			files = append(files, override)
+		}
+	} else {
+		home, _ := os.UserHomeDir()
+		files = append(files, filepath.Join(home, ".gitconfig"), filepath.Join(configHome(), "git", "config"))
+	}
+	if os.Getenv("GIT_CONFIG_NOSYSTEM") != "1" {
+		p, found := os.LookupEnv("GIT_CONFIG_SYSTEM")
+		if !found {
+			p = filepath.Join(systemConfigDir(), "gitconfig")
+		}
+		if p != "" {
+			files = append(files, p)
+		}
+	}
+	return files
 }
 
 func (r *repo) appendConfig(section string, pairs ...string) error {

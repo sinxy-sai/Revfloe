@@ -18,6 +18,29 @@ revfloe diff --cached
 
 `rm --cached 路径` 将路径移出索引并保留磁盘文件。`restore --staged 路径` 将选中项恢复为 HEAD 的快照。普通 `restore 路径` 从索引重写磁盘文件，会放弃该文件未暂存的修改。
 
+## 格式和标志
+
+```sh
+revfloe update-index --show-index-version
+revfloe update-index --index-version=4
+revfloe ls-files -v
+revfloe ls-files --eol
+```
+
+Revfloe 可以读写 Git 索引 v2、v3 和 v4。新索引默认采用 v2，创建时也可通过 `GIT_INDEX_VERSION` 或 `index.version` 指定。v2 无法容纳扩展标志，使用时会自动升级到 v3。v4 采用路径前缀压缩。
+
+| 命令 | 作用 |
+| --- | --- |
+| `add -N 文件` | 记录添加意向。普通 `add` 前文件内容不进入提交 |
+| `update-index --assume-unchanged 文件` | 跳过常规工作区改动检测。用 `--no-assume-unchanged` 取消 |
+| `update-index --skip-worktree 文件` | 保留索引条目，允许工作区中缺少该文件。用 `--no-skip-worktree` 取消 |
+| `update-index --chmod=+x 文件` | 在索引中设为可执行。用 `--chmod=-x` 恢复 |
+| `ls-files -v` | 查看标志，`S` 表示跳过工作区，小写字母表示假定未修改 |
+
+Git 的拆分索引会从 `sharedindex.*` 合并基础条目和增删改记录。稀疏索引中的目录树展开为带 `skip-worktree` 的条目。读取命令不改变原索引，写入时改用独立的完整索引，保留 Git 生成的共享文件。较大的稀疏仓库可能需要更多内存和磁盘。
+
+沿用 Git 已设置的稀疏范围。普通 `add .` 跳过范围外文件，`add --sparse 文件` 允许显式暂存。切换分支时，已有条目沿用跳过标志，新路径参考 `info/sparse-checkout`。请用 Git 管理稀疏范围。参考[属性与换行](attributes.md)了解 `add --renormalize`。
+
 ## 冲突阶段
 
 | 阶段 | 内容 |
@@ -28,6 +51,8 @@ revfloe diff --cached
 | 3 | 待合并分支 |
 
 新增或删除冲突可能缺少某一阶段。仍有未合并条目时，提交会被拒绝。编辑后重新 `add` 生成阶段 0，确认应删除的路径可以用 `rm` 解决。
+
+`ls-files -u` 只显示未解决的阶段。解决后 `ls-files --resolve-undo` 可查看索引保留的原始阶段，原生 Git 可以用这些记录重建冲突。运行 `git checkout -m -- 文件` 会覆盖该路径，请先保留手动解决的内容。
 
 ## 更新保护
 

@@ -16,7 +16,7 @@ revfloe cat-file -p HEAD
 revfloe cat-file -p HEAD:notes.txt
 ```
 
-`hash-object` 默认使用磁盘原始字节。文件未修改且暂存时未转换换行的情况下，第一条命令输出的 ID 与索引和树中的 blob 一致。
+在工作区内计算 blob 时，`hash-object` 默认使用与暂存一致的[文件属性](attributes.md)。`--path 路径` 可按指定名称选择转换规则，`--no-filters` 使用原始字节。若启用了换行或编码转换，两个 ID 可能不同。
 
 ![对象写入流程](diagrams/object-write-sequence.svg)
 

@@ -10,9 +10,11 @@ import (
 	"strings"
 )
 
-const version = "0.3.0-dev"
+const version = "0.4.0-dev"
 
 var usage = map[string]string{
+	"check-attr":   "[--cached | --source revision] [-z] (-a | attr...) [--stdin | -- path...]",
+	"update-index": "[--index-version 2|3|4 | --show-index-version | --[no-]skip-worktree | --[no-]assume-unchanged | --chmod=+x|-x] [path...]",
 	"reflog":       "[show | list | exists | write | delete | drop | expire] [options] [ref]",
 	"recover":      "[--status | --abort | --continue]",
 	"serve":        "[--port number] [--allow-push]",
@@ -21,10 +23,10 @@ var usage = map[string]string{
 	"cherry-pick":  "<commit>",
 	"revert":       "<commit>",
 	"rebase":       "<upstream>",
-	"config":       "<user.name | user.email | core.autocrlf | core.logAllRefUpdates> [value]",
+	"config":       "<key> [value]",
 	"init":         "[--git | --bare] [-b branch] [directory]",
 	"clone":        "[--git] [-b branch] <repository> [directory]",
-	"add":          "[-A] [-f] [path...]",
+	"add":          "[-A | -N | --renormalize] [-f] [--sparse] [path...]",
 	"rm":           "[-r] [--cached] [-f] <path...>",
 	"commit":       "-m <message>",
 	"status":       "[-s | --short | --porcelain]",
@@ -39,8 +41,8 @@ var usage = map[string]string{
 	"fetch":        "[remote]",
 	"push":         "[-u] [remote [branch]]",
 	"pull":         "[--ff-only] [remote [branch]]",
-	"ls-files":     "[-s | --stage]",
-	"hash-object":  "[-w] [-t type] <file>",
+	"ls-files":     "[-s] [-u | --resolve-undo] [-v | -t] [-z] [--eol] [path...]",
+	"hash-object":  "[-w] [-t type] [--path name | --no-filters] <file>",
 	"cat-file":     "(-p | -t | -s | type) <object>",
 	"ls-tree":      "[-r] <tree-ish>",
 	"rev-parse":    "[--show-toplevel | --git-dir | --abbrev-ref HEAD | revision]",
@@ -55,11 +57,11 @@ func help(out io.Writer) {
 	fmt.Fprintln(out, "Revfloe", version, "— distributed version control")
 	fmt.Fprintln(out, "Usage: revfloe [-C directory] <command> [options]")
 	fmt.Fprintln(out, "\nStart       init  clone  remote  config")
-	fmt.Fprintln(out, "Work        add  rm  status  diff  commit  check-ignore")
+	fmt.Fprintln(out, "Work        add  rm  status  diff  commit  check-ignore  check-attr")
 	fmt.Fprintln(out, "History     log  reflog  show  branch  switch  checkout  merge  tag")
 	fmt.Fprintln(out, "Edit        restore  reset  revert  cherry-pick  rebase  recover")
 	fmt.Fprintln(out, "Sync        fetch  pull  push  serve")
-	fmt.Fprintln(out, "Inspect     ls-files  ls-tree  cat-file  hash-object  rev-parse  show-ref  merge-base  fsck")
+	fmt.Fprintln(out, "Inspect     ls-files  update-index  ls-tree  cat-file  hash-object  rev-parse  show-ref  merge-base  fsck")
 	fmt.Fprintln(out, "\nRun revfloe <command> --help for usage.")
 }
 
@@ -75,17 +77,19 @@ func (o options) get(k, def string) string {
 
 func parseOptions(cmd string, args []string) (options, []string, error) {
 	flags := map[string]string{
-		"recover": "--status --abort --continue",
-		"reflog":  "--all --single-worktree --date: --format: --pretty: --oneline -n: --max-count: --no-abbrev --dry-run --verbose --rewrite --updateref --stale-fix --expire: --expire-unreachable:",
-		"serve":   "--port: --allow-push",
-		"restore": "--staged -S --worktree -W --source: -s:", "reset": "--soft --mixed --hard",
+		"check-attr":   "--all -a --cached --source: --stdin -z",
+		"update-index": "--index-version: --show-index-version --assume-unchanged --no-assume-unchanged --skip-worktree --no-skip-worktree --chmod:",
+		"recover":      "--status --abort --continue",
+		"reflog":       "--all --single-worktree --date: --format: --pretty: --oneline -n: --max-count: --no-abbrev --dry-run --verbose --rewrite --updateref --stale-fix --expire: --expire-unreachable:",
+		"serve":        "--port: --allow-push",
+		"restore":      "--staged -S --worktree -W --source: -s:", "reset": "--soft --mixed --hard",
 		"init": "--git --bare -b: --initial-branch:", "clone": "--git -b: --branch:",
-		"add": "-A --all -f --force", "rm": "-r --cached -f --force", "commit": "-m: --message:",
+		"add": "-A --all -f --force --renormalize -N --intent-to-add --sparse", "rm": "-r --cached -f --force", "commit": "-m: --message:",
 		"status": "-s --short --porcelain", "diff": "--cached --staged --name-only",
 		"log": "--oneline -n: --max-count: -g --walk-reflogs", "fsck": "--no-reflogs", "branch": "--show-current -d",
 		"switch": "-c --create --detach", "checkout": "-b --detach", "merge": "--ff-only --abort -m:",
 		"tag": "-a -m:", "remote": "-v --verbose", "push": "-u --set-upstream", "pull": "--ff-only",
-		"ls-files": "--stage -s", "hash-object": "-w -t:", "cat-file": "-t -s -p",
+		"ls-files": "--stage -s --eol -t -v -z -u --unmerged --resolve-undo", "hash-object": "-w -t: --no-filters --path:", "cat-file": "-t -s -p",
 		"ls-tree": "-r", "rev-parse": "--show-toplevel --git-dir --abbrev-ref --revfloe-type:",
 	}
 	if cmd == "reflog" && len(args) > 0 && (args[0] == "expire" || args[0] == "delete") {
@@ -100,6 +104,9 @@ func parseOptions(cmd string, args []string) (options, []string, error) {
 	for i := 0; i < len(args); i++ {
 		token := args[i]
 		if token == "--" {
+			if cmd == "check-attr" {
+				opts["--"] = strconv.Itoa(len(argsOut))
+			}
 			argsOut = append(argsOut, args[i+1:]...)
 			break
 		}
@@ -186,29 +193,7 @@ func Run(args []string, out io.Writer) error {
 		if len(a) != 1 {
 			return invalid
 		}
-		data, err := os.ReadFile(a[0])
-		if err != nil {
-			return err
-		}
-		obj := object{opt.get("-t", "blob"), data}
-		switch obj.kind {
-		case "blob", "tree", "commit", "tag":
-		default:
-			return invalid
-		}
-		id := obj.id()
-		if opt.has("-w") {
-			r, err := openRepo(".", true)
-			if err != nil {
-				return err
-			}
-			id, err = r.put(obj)
-			if err != nil {
-				return err
-			}
-		}
-		fmt.Fprintln(out, id)
-		return nil
+		return hashObject(a[0], opt, out)
 	}
 	r, err := discover(".", true, cmd == "recover")
 	if err != nil {
@@ -216,7 +201,7 @@ func Run(args []string, out io.Writer) error {
 	}
 	if r.bare {
 		switch cmd {
-		case "restore", "reset", "revert", "cherry-pick", "rebase", "add", "rm", "diff", "status", "switch", "checkout", "merge", "pull", "commit", "ls-files", "check-ignore":
+		case "restore", "reset", "revert", "cherry-pick", "rebase", "add", "rm", "diff", "status", "switch", "checkout", "merge", "pull", "commit", "ls-files", "update-index", "check-ignore":
 			return errors.New("a worktree is required")
 		}
 	}
@@ -231,6 +216,8 @@ func Run(args []string, out io.Writer) error {
 	switch cmd {
 	case "commit", "add", "rm", "reset", "switch", "restore", "cherry-pick", "rebase", "revert", "merge":
 		mutating = true
+	case "update-index":
+		mutating = !opt.has("--show-index-version")
 	case "branch", "tag":
 		mutating = len(a) > 0
 	case "checkout":
@@ -270,13 +257,17 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			return invalid
 		}
 		return r.serve(opt.get("--port", "9418"), opt.has("--allow-push"), out)
+	case "check-attr":
+		return r.checkAttr(a, opt, out)
+	case "update-index":
+		return r.updateIndex(a, opt, out)
 	case "config":
 		if len(a) < 1 || len(a) > 2 {
 			return invalid
 		}
 		a[0] = strings.ToLower(a[0])
 		switch a[0] {
-		case "user.name", "user.email", "core.autocrlf", "core.logallrefupdates":
+		case "user.name", "user.email", "core.autocrlf", "core.logallrefupdates", "core.eol", "core.safecrlf", "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "core.attributesfile", "index.version", "index.skiphash":
 		default:
 			return invalid
 		}
@@ -294,6 +285,26 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		}
 		if a[0] == "core.autocrlf" && a[1] != "true" && a[1] != "false" && a[1] != "input" {
 			return invalid
+		}
+		switch a[0] {
+		case "core.eol":
+			if a[1] != "lf" && a[1] != "crlf" && a[1] != "native" {
+				return invalid
+			}
+		case "core.safecrlf":
+			if a[1] != "true" && a[1] != "false" && a[1] != "warn" {
+				return invalid
+			}
+		case "index.version":
+			if a[1] != "2" && a[1] != "3" && a[1] != "4" {
+				return invalid
+			}
+		case "core.attributesfile":
+			a[1] = filepath.ToSlash(a[1])
+		case "core.ignorecase", "core.filemode", "core.protectntfs", "core.protecthfs", "core.precomposeunicode", "index.skiphash":
+			if a[1] != "true" && a[1] != "false" {
+				return invalid
+			}
 		}
 		if strings.TrimSpace(a[1]) == "" || strings.ContainsAny(a[1], "\"<>#;\\") {
 			return invalid
@@ -316,13 +327,13 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 		}
 		return r.replay(cmd, a[0], out)
 	case "add":
-		if len(a) == 0 && (opt.has("-A") || opt.has("--all")) {
+		if len(a) == 0 && (opt.has("-A") || opt.has("--all") || opt.has("--renormalize")) {
 			a = []string{r.root}
 		}
 		if len(a) == 0 {
 			return invalid
 		}
-		return r.add(a, opt.has("-f") || opt.has("--force"))
+		return r.add(a, opt)
 	case "rm":
 		if len(a) == 0 {
 			return invalid
@@ -458,18 +469,7 @@ func (r *repo) execute(cmd string, opt options, a []string, out io.Writer, inval
 			return r.mutate("pull", func() error { return r.merge(id, tracking, "", opt.has("--ff-only"), out) })
 		}
 	case "ls-files":
-		idx, err := r.readIndex()
-		if err != nil {
-			return err
-		}
-		for _, name := range keys(idx.entries) {
-			for _, e := range idx.entries[name] {
-				if len(opt) > 0 {
-					fmt.Fprintf(out, "%06o %s %d\t", e.mode, e.id, e.stage)
-				}
-				fmt.Fprintln(out, name)
-			}
-		}
+		return r.listFiles(opt, a, out)
 	case "show-ref":
 		return printRefs(r, out, "")
 	case "tag":
@@ -625,6 +625,10 @@ func (r *repo) export(rev, dest string) error {
 	if err != nil {
 		return err
 	}
+	if err = r.checkSnapshot(files); err != nil {
+		return err
+	}
+	source := r.attributesFor(files, fromTree)
 	for _, name := range keys(files) {
 		e := files[name]
 		if e.mode != 0100644 && e.mode != 0100755 {
@@ -641,7 +645,11 @@ func (r *repo) export(rev, dest string) error {
 		if exists(p) {
 			return fmt.Errorf("duplicate file: %s", name)
 		}
-		if err = os.WriteFile(p, o.data, os.FileMode(e.mode&0777)); err != nil {
+		data, err := source.checkout(name, e, o.data)
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(p, data, os.FileMode(e.mode&0777)); err != nil {
 			return err
 		}
 	}

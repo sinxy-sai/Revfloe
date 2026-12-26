@@ -15,7 +15,7 @@
 
 Revfloe 可以直接打开普通的 Git SHA-1 仓库。在本地创建分支、提交和合并，联网后再通过 Smart HTTP 与其他副本同步。对象存储、索引、提交图、合并和传输协议均由 Go 实现。运行时只需一个可执行文件。
 
-**0.3.0-dev** 增加了 Git 可读取的引用日志，以及跨工作区、索引和引用的事务恢复。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
+**0.4.0-dev** 支持 Git 索引 v2、v3 和 v4，按 [`.gitattributes`](docs/attributes.md) 处理文本、二进制文件、换行与编码。当前仍处于开发阶段，建议先用仓库副本验证自己的工作流。
 
 ## 安装
 
@@ -27,7 +27,7 @@ revfloe --version
 revfloe --help
 ```
 
-`go install` 会将程序放入 `GOBIN` 或 `GOPATH/bin`。如果只想在源码目录试用，可执行 `go run ./cmd/revfloe --help`。构建仅使用 Go 标准库。
+`go install` 会将程序放入 `GOBIN` 或 `GOPATH/bin`。如果只想在源码目录试用，可执行 `go run ./cmd/revfloe --help`。首次构建会下载 `golang.org/x/text`，用于 Unicode 文件名和字符编码转换。
 
 ## 选择一个仓库
 
@@ -65,6 +65,18 @@ revfloe show rescue:notes.txt
 
 `main` 现在指向第一次提交。`rescue` 指向第二次提交，磁盘和暂存区仍保留第二版内容。执行 `revfloe reset --soft rescue` 可以把 `main` 移回第二次提交。安装了 Git 时，还可以用 `git reflog` 和 `git fsck --strict` 交叉检查。
 
+## 检查跨平台差异
+
+在本仓库根目录运行以下命令，查看索引版本和文件级规则。
+
+```sh
+revfloe update-index --show-index-version
+revfloe check-attr text eol -- cmd/revfloe/main.go
+revfloe ls-files --eol cmd/revfloe/main.go
+```
+
+本项目的 [`.gitattributes`](.gitattributes) 将 Go 源码和文档的换行固定为 LF，并将图标、PNG 和 ZIP 标为二进制。修改规则后，参考[已有文件的规范化步骤](docs/attributes.md)检查暂存差异。
+
 ## 遇到中断怎么办
 
 | 现象 | 第一步 | 后续操作 |
@@ -79,7 +91,7 @@ revfloe show rescue:notes.txt
 
 - 本地支持分支、标签、差异、三方合并、线性变基、挑选提交和撤销。
 - `clone`、`fetch`、`pull` 和 `push` 可通过本地路径、`file://` 和 Git Smart HTTP 使用。`serve` 为本机实验提供默认只读的回环服务。
-- 当前支持 SHA-1 仓库、索引 v2、松散对象和 Git 打包对象。SSH、SHA-256 仓库、子模块、LFS、链接工作树和完整属性过滤尚未支持。
+- 当前支持 SHA-1 仓库、松散对象和 Git 打包对象。Git 的拆分索引和稀疏索引在 Revfloe 首次改写时会展开为[独立索引](docs/index-and-staging.md)。SSH、SHA-256 仓库、子模块、LFS、链接工作树和外部属性过滤器尚未支持。
 
 查看[两份工作副本的协作示例](docs/workflows.md)、[已知限制](docs/limitations.md)和[完整文档目录](docs/index.md)。
 

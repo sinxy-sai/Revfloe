@@ -15,6 +15,7 @@ func (r *repo) restore(args []string, source string, staged, worktree bool) erro
 	if err != nil {
 		return err
 	}
+	r.attr = r.attributesFor(idx.attrSource(), fromWork)
 	var files snapshot
 	if source != "" || staged {
 		var id string
@@ -50,7 +51,10 @@ func (r *repo) restore(args []string, source string, staged, worktree bool) erro
 		}
 		found := false
 		for name := range all {
-			if rel == "" || key(name) == key(rel) || strings.HasPrefix(key(name), key(rel)+"/") {
+			if idx.normal(name).skip {
+				continue
+			}
+			if rel == "" || r.pathKey(name) == r.pathKey(rel) || strings.HasPrefix(r.pathKey(name), r.pathKey(rel)+"/") {
 				selected[name] = true
 				found = true
 			}
@@ -75,7 +79,7 @@ func (r *repo) restore(args []string, source string, staged, worktree bool) erro
 			to[name] = e
 		}
 		if staged {
-			delete(idx.entries, name)
+			idx.resolve(name)
 			if ok {
 				idx.entries[name] = []record{{entry: e}}
 			}
@@ -90,7 +94,7 @@ func (r *repo) restore(args []string, source string, staged, worktree bool) erro
 	if !worktree {
 		return finish()
 	}
-	return r.applyFiles(from, to, selected, finish)
+	return r.applyFiles(from, to, files, selected, finish)
 }
 
 func (r *repo) reset(revision string, soft, hard bool) error {
@@ -135,9 +139,20 @@ func (r *repo) reset(revision string, soft, hard bool) error {
 		}
 		return r.transition(from, files, nil, true, finish)
 	}
+	idx.undo = nil
+	sparse, err := r.sparseRules()
+	if err != nil {
+		return err
+	}
+	old := idx.entries
 	idx.entries = map[string][]record{}
 	for name, e := range files {
-		idx.entries[name] = []record{{entry: e}}
+		rec := record{entry: e, skip: sparse.excluded(name)}
+		if list := old[name]; len(list) == 1 {
+			rec.skip = list[0].skip
+			rec.assume = list[0].assume && list[0].entry == e
+		}
+		idx.entries[name] = []record{rec}
 	}
 	return r.replaceIndex(idx, finish)
 }

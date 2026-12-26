@@ -3,7 +3,6 @@ package vcs
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -70,6 +69,10 @@ func TestRestoreReset(t *testing.T) {
 		equal(t, contents(t, dir, "dir/story"), "v2")
 		equal(t, runAt(t, dir, "rev-parse", "HEAD"), second)
 	}
+	equal(t, contents(t, dir, ".git/refs/heads/main.lock"), "locked")
+	if err := os.Remove(filepath.Join(dir, ".git/refs/heads/main.lock")); err != nil {
+		t.Fatal(err)
+	}
 	git(t, dir, "fsck", "--strict")
 }
 
@@ -124,9 +127,13 @@ func TestSettingsAndLineEndings(t *testing.T) {
 	reject(t, dir, "config", "user.name", "evil\n[alias]")
 	recordFile(t, dir, "file", "abc\n")
 	save(t, dir, "file", "abc\r\n")
-	if runtime.GOOS == "windows" {
-		equal(t, runAt(t, dir, "status", "-s"), "")
-	}
+	equal(t, runAt(t, dir, "status", "-s"), " M file")
+	// The Git for Windows installer commonly sets this at the system level.
+	system := t.TempDir()
+	save(t, system, "gitconfig", "[core]\n\tautocrlf = true\n")
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(system, "gitconfig"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+	equal(t, runAt(t, dir, "status", "-s"), "")
 	runAt(t, dir, "config", "core.autocrlf", "input")
 	equal(t, runAt(t, dir, "status", "-s"), "")
 	recordFile(t, dir, "binary", "a\x00\r\n")

@@ -8,8 +8,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Resolve actual directory spelling (including Windows 8.3 names), but never
@@ -18,6 +19,15 @@ func (r *repo) relative(name string) (string, error) {
 	p, err := filepath.Abs(name)
 	if err != nil {
 		return "", err
+	}
+	if lexical, err := filepath.Rel(r.root, p); err == nil && filepath.IsLocal(lexical) && lexical != "." {
+		rel := filepath.ToSlash(lexical)
+		if err = r.checkPath(rel); err != nil {
+			return "", err
+		}
+		if !exists(p) {
+			p = r.work(rel)
+		}
 	}
 	if st, err := os.Lstat(p); err == nil && st.Mode()&os.ModeSymlink == 0 {
 		p, err = canonical(p)
@@ -48,14 +58,18 @@ func (r *repo) relative(name string) (string, error) {
 		return "", nil
 	}
 	rel = filepath.ToSlash(rel)
-	return rel, safeName(rel)
+	return rel, r.validatePath(rel)
 }
 
 func (r *repo) checkPath(name string) error {
-	if err := safeName(name); err != nil {
+	if err := r.validatePath(name); err != nil {
 		return err
 	}
-	for p := filepath.Dir(r.work(name)); p != r.root; p = filepath.Dir(p) {
+	file, err := r.resolveWork(name)
+	if err != nil {
+		return err
+	}
+	for p := filepath.Dir(file); p != r.root; p = filepath.Dir(p) {
 		if p == filepath.Dir(p) {
 			return errors.New("invalid worktree path")
 		}
@@ -66,74 +80,52 @@ func (r *repo) checkPath(name string) error {
 		if err != nil {
 			return err
 		}
-		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || exists(filepath.Join(p, ".git")) || exists(filepath.Join(p, metadata)) {
 			return fmt.Errorf("unsafe parent: %s", p)
 		}
 	}
 	return nil
 }
 
-func (r *repo) disk(name string, prior entry, save bool) (entry, error) {
+func (r *repo) readWork(name string, prior entry, renormalize, check bool) (entry, []byte, error) {
 	if err := r.checkPath(name); err != nil {
-		return entry{}, err
+		return entry{}, nil, err
 	}
 	file := r.work(name)
 	st, err := os.Lstat(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return entry{}, nil
+		return entry{}, nil, nil
 	}
 	if err != nil {
-		return entry{}, err
+		return entry{}, nil, err
 	}
-	var data []byte
 	mode := uint32(0100644)
+	var data []byte
 	switch {
 	case st.Mode().IsRegular():
-		if runtime.GOOS == "windows" || r.config("core", "filemode") == "false" {
-			if prior.mode == 0100755 {
-				mode = prior.mode
-			}
-		} else if st.Mode()&0111 != 0 {
+		if r.paths().fileMode && st.Mode()&0111 != 0 || !r.paths().fileMode && prior.mode == 0100755 {
 			mode = 0100755
 		}
 		data, err = os.ReadFile(file)
+		if err == nil {
+			data, err = r.clean(name, data, prior, renormalize, check)
+		}
 	case st.Mode()&os.ModeSymlink != 0:
 		mode = 0120000
-		var target string
-		target, err = os.Readlink(file)
-		data = []byte(target)
+		var dest string
+		dest, err = os.Readlink(file)
+		data = []byte(dest)
 	default:
-		return entry{}, fmt.Errorf("not a regular file: %s", name)
+		return entry{}, nil, fmt.Errorf("not a regular file: %s", name)
 	}
 	if err != nil {
-		return entry{}, err
+		return entry{}, nil, err
 	}
-	// Preserve stored CRLF and binary content. For an existing Windows Git
-	// checkout the system configuration may have expanded a known LF blob.
-	if mode != 0120000 && bytes.Contains(data, []byte("\r\n")) && bytes.IndexByte(data, 0) < 0 {
-		setting := strings.ToLower(r.setting("core", "autocrlf"))
-		lf := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-		knownLF := setting == "" && runtime.GOOS == "windows" && filepath.Base(r.dir) == ".git" && (object{"blob", lf}).id() == prior.id
-		if knownLF || setting == "true" || setting == "input" {
-			if prior.id != "" && !knownLF {
-				prev, err := r.read(prior.id)
-				if err != nil {
-					return entry{}, err
-				}
-				if !bytes.Contains(prev.data, []byte("\r\n")) {
-					data = lf
-				}
-			} else {
-				data = lf
-			}
-		}
-	}
-	o := object{"blob", data}
-	if save {
-		id, err := r.put(o)
-		return entry{mode, id}, err
-	}
-	return entry{mode, o.id()}, nil
+	return entry{mode, (object{"blob", data}).id()}, data, nil
+}
+func (r *repo) disk(name string, prior entry) (entry, error) {
+	e, _, err := r.readWork(name, prior, false, false)
+	return e, err
 }
 
 type ignoreRules map[string][]string
@@ -176,7 +168,7 @@ func (r *repo) ignored(name string, cache ignoreRules) bool {
 				if anchored {
 					candidate = strings.Join(parts[i:end+1], "/")
 				}
-				if ok, _ := path.Match(p, candidate); ok {
+				if ok, _ := path.Match(r.pathKey(p), r.pathKey(candidate)); ok {
 					match = !neg
 					break
 				}
@@ -212,67 +204,145 @@ func (r *repo) walk(dir string, visit func(string) error) error {
 	})
 }
 
-func (r *repo) add(args []string, force bool) error {
+func (r *repo) add(args []string, opt options) error {
+	force := opt.has("-f") || opt.has("--force")
+	intent := opt.has("-N") || opt.has("--intent-to-add")
+	renormalize := opt.has("--renormalize")
+	if renormalize && intent {
+		return errors.New("cannot combine --renormalize and --intent-to-add")
+	}
 	idx, err := r.readIndex()
 	if err != nil {
 		return err
 	}
+	r.attr = r.attributesFor(idx.attrSource(), fromWork)
+	sparse, err := r.sparseRules()
+	if err != nil {
+		return err
+	}
 	known := map[string]string{}
-	for n := range idx.entries {
-		known[key(n)] = n
+	for name := range idx.entries {
+		known[r.pathKey(name)] = name
 	}
 	chosen := map[string]string{}
+	seen := newPathSet()
 	cache := ignoreRules{}
+	choose := func(name string, explicit bool) error {
+		k := r.pathKey(name)
+		orig := known[k]
+		rec := idx.normal(orig)
+		outside := rec.skip || orig == "" && sparse.excluded(name)
+		if rec.assume || outside && !opt.has("--sparse") {
+			if explicit && outside {
+				return fmt.Errorf("outside sparse checkout: %s (use --sparse)", name)
+			}
+			return nil
+		}
+		if renormalize && orig == "" || intent && orig != "" {
+			return nil
+		}
+		if !force && orig == "" && r.ignored(name, cache) {
+			if explicit {
+				return fmt.Errorf("ignored file %s (use -f)", name)
+			}
+			return nil
+		}
+		if err := seen.add(r, name); err != nil {
+			return err
+		}
+		if orig != "" && orig != name {
+			left, e1 := os.Lstat(r.work(orig))
+			right, e2 := os.Lstat(r.work(name))
+			if e1 == nil && e2 == nil && !os.SameFile(left, right) {
+				return fmt.Errorf("path collision: %s and %s", orig, name)
+			}
+		}
+		chosen[k] = name
+		return nil
+	}
 	for _, arg := range args {
 		name, err := r.relative(arg)
 		if err != nil {
 			return err
 		}
-		if st, e := os.Lstat(r.work(name)); e == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 {
+		st, statErr := os.Lstat(r.work(name))
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return statErr
+		}
+		if statErr == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 {
 			if name != "" && (exists(r.work(name+"/.git")) || exists(r.work(name+"/"+metadata))) {
 				return fmt.Errorf("nested repository: %s", name)
 			}
-			for k := range known {
-				if name == "" || k == key(name) || strings.HasPrefix(k, key(name)+"/") {
+			prefix := r.pathKey(name)
+			for k, orig := range known {
+				if name != "" && k != prefix && !strings.HasPrefix(k, prefix+"/") {
+					continue
+				}
+				rec := idx.normal(orig)
+				if rec.skip || rec.assume || intent || rec.mode == 0160000 {
+					continue
+				}
+				if _, found := chosen[k]; !found {
 					chosen[k] = ""
 				}
 			}
-			err = r.walk(name, func(p string) error {
-				if force || known[key(p)] != "" || !r.ignored(p, cache) {
-					chosen[key(p)] = p
-				}
-				return nil
-			})
-			if err != nil {
+			if err = r.walk(name, func(p string) error { return choose(p, false) }); err != nil {
 				return err
 			}
 		} else {
-			if !exists(r.work(name)) && known[key(name)] == "" {
-				return fmt.Errorf("path not found: %s", name)
+			if statErr != nil {
+				orig := known[r.pathKey(name)]
+				if orig == "" {
+					return fmt.Errorf("path not found: %s", name)
+				}
+				name = orig
 			}
-			if !force && known[key(name)] == "" && r.ignored(name, cache) {
-				return fmt.Errorf("ignored file %s (use -f)", name)
+			if err = choose(name, true); err != nil {
+				return err
 			}
-			chosen[key(name)] = name
 		}
 	}
-	for k, name := range chosen {
-		original := known[k]
-		var prior entry
-		if list := idx.entries[original]; len(list) > 0 {
+	for _, k := range keys(chosen) {
+		diskName, original := chosen[k], known[k]
+		prior := idx.normal(original).entry
+		if list := idx.entries[original]; len(list) > 0 && prior.id == "" {
 			prior = list[0].entry
 		}
-		delete(idx.entries, original)
-		if name == "" {
+		idx.resolve(original)
+		if diskName == "" {
+			// A directory scan also skips nested repositories. Do not silently
+			// unstage tracked children when their parent became unsafe.
+			if err := r.checkPath(original); err != nil {
+				return err
+			}
 			continue
 		}
-		e, err := r.disk(name, prior, true)
+		e, data, err := r.readWork(diskName, prior, renormalize, !intent)
 		if err != nil {
 			return err
 		}
-		if e.id != "" {
-			idx.entries[name] = []record{r.record(name, e)}
+		if e.id == "" {
+			continue
 		}
+		if intent {
+			data = []byte{}
+		}
+		e.id, err = r.put(object{"blob", data})
+		if err != nil {
+			return err
+		}
+		name := diskName
+		if r.paths().compose {
+			name = norm.NFC.String(name)
+		}
+		if original != "" && r.paths().fold {
+			name = original
+		}
+		rec := r.record(diskName, e)
+		if intent {
+			rec = record{entry: e, intent: true}
+		}
+		idx.entries[name] = []record{rec}
 	}
 	return r.saveIndex(idx)
 }
@@ -290,7 +360,7 @@ func (r *repo) remove(args []string, cached, recursive, force bool) error {
 		}
 		found := false
 		for name := range idx.entries {
-			if key(name) == key(rel) || recursive && (rel == "" || strings.HasPrefix(key(name), key(rel)+"/")) {
+			if r.pathKey(name) == r.pathKey(rel) || recursive && (rel == "" || strings.HasPrefix(r.pathKey(name), r.pathKey(rel)+"/")) {
 				found = true
 				selected[name] = true
 			}
@@ -309,12 +379,15 @@ func (r *repo) remove(args []string, cached, recursive, force bool) error {
 	}
 	for name := range selected {
 		records := idx.entries[name]
+		if idx.normal(name).skip {
+			return fmt.Errorf("refusing to remove skip-worktree path %s", name)
+		}
 		prior := records[0].entry
 		if err = r.checkPath(name); err != nil {
 			return err
 		}
 		if !force && len(records) == 1 && records[0].stage == 0 {
-			disk, err := r.disk(name, prior, false)
+			disk, err := r.disk(name, prior)
 			if err != nil {
 				return err
 			}
@@ -325,7 +398,7 @@ func (r *repo) remove(args []string, cached, recursive, force bool) error {
 				return fmt.Errorf("local changes in %s", name)
 			}
 		}
-		delete(idx.entries, name)
+		idx.resolve(name)
 	}
 	if err = r.saveIndex(idx); err != nil {
 		return err
@@ -366,21 +439,32 @@ func (r *repo) status(out io.Writer, short bool) error {
 	if err != nil {
 		return err
 	}
+	r.attr = r.attributesFor(idx.attrSource(), fromWork)
 	changes := map[string]string{}
 	tracked := map[string]bool{}
 	for name, list := range idx.entries {
-		tracked[key(name)] = true
+		tracked[r.pathKey(name)] = true
 		if len(list) > 1 || list[0].stage != 0 {
-			changes[name] = "UU"
+			changes[name] = conflictCode(list)
 			delete(before, name)
 			continue
 		}
 		e := list[0].entry
-		disk, err := r.disk(name, e, false)
-		if err != nil {
-			return err
+		disk := e
+		if !list[0].skip && !list[0].assume {
+			disk, err = r.disk(name, e)
+			if err != nil {
+				return err
+			}
 		}
 		x, y := difference(before[name], e), difference(e, disk)
+		if list[0].intent {
+			x = ' '
+			y = 'A'
+			if disk.id == "" {
+				y = 'D'
+			}
+		}
 		if x != ' ' || y != ' ' {
 			changes[name] = string([]byte{x, y})
 		}
@@ -391,7 +475,7 @@ func (r *repo) status(out io.Writer, short bool) error {
 	}
 	rules := ignoreRules{}
 	err = r.walk("", func(name string) error {
-		if !tracked[key(name)] && !r.ignored(name, rules) {
+		if !tracked[r.pathKey(name)] && !r.ignored(name, rules) {
 			changes[name] = "??"
 		}
 		return nil
@@ -419,7 +503,7 @@ func (r *repo) status(out io.Writer, short bool) error {
 		shown := false
 		for _, n := range names {
 			xy := changes[n]
-			if (xy == "??") != (i == 2) || i < 2 && xy[i] == ' ' || i == 1 && xy == "UU" {
+			if (xy == "??") != (i == 2) || i < 2 && xy[i] == ' ' || i == 1 && idx.normal(n).id == "" && len(idx.entries[n]) != 0 {
 				continue
 			}
 			if !shown {
@@ -428,6 +512,8 @@ func (r *repo) status(out io.Writer, short bool) error {
 			}
 			if i == 2 {
 				fmt.Fprintln(out, " ", n)
+			} else if list := idx.entries[n]; len(list) > 0 && list[0].stage != 0 {
+				fmt.Fprintf(out, "  unmerged (%s): %s\n", xy, n)
 			} else {
 				fmt.Fprintf(out, "  %s: %s\n", types[xy[i]], n)
 			}
@@ -466,10 +552,24 @@ func (r *repo) diff(w io.Writer, cached, namesOnly bool) error {
 	for p := range before {
 		seen[p] = true
 	}
+	if !cached {
+		for p := range idx.entries {
+			if idx.normal(p).intent {
+				seen[p] = true
+			}
+		}
+	}
+	source := r.attributesFor(idx.attrSource(), fromWork)
+	r.attr = source
 	for _, p := range keys(seen) {
 		a, b := before[p], staged[p]
+		var left, right []byte
 		if !cached {
-			b, err = r.disk(p, a, false)
+			rec := idx.normal(p)
+			if rec.skip || rec.assume {
+				continue
+			}
+			b, right, err = r.readWork(p, a, false, false)
 			if err != nil {
 				return err
 			}
@@ -481,7 +581,6 @@ func (r *repo) diff(w io.Writer, cached, namesOnly bool) error {
 			fmt.Fprintln(w, p)
 			continue
 		}
-		var left, right []byte
 		if a.id != "" {
 			o, err := r.read(a.id)
 			if err != nil {
@@ -489,28 +588,19 @@ func (r *repo) diff(w io.Writer, cached, namesOnly bool) error {
 			}
 			left = o.data
 		}
-		if b.id != "" {
-			if cached {
-				o, err := r.read(b.id)
-				if err != nil {
-					return err
-				}
-				right = o.data
-			} else {
-				if b.mode == 0120000 {
-					var link string
-					link, err = os.Readlink(r.work(p))
-					right = []byte(link)
-				} else {
-					right, err = os.ReadFile(r.work(p))
-				}
-				if err != nil {
-					return err
-				}
+		if b.id != "" && cached {
+			o, err := r.read(b.id)
+			if err != nil {
+				return err
 			}
+			right = o.data
+		}
+		attrs, err := source.collect(p)
+		if err != nil {
+			return err
 		}
 		fmt.Fprintf(w, "diff --git a/%s b/%s\n", p, p)
-		if bytes.IndexByte(left, 0) >= 0 || bytes.IndexByte(right, 0) >= 0 {
+		if attrs["diff"] == "-" || attrs["diff"] != "+" && (bytes.IndexByte(left, 0) >= 0 || bytes.IndexByte(right, 0) >= 0) {
 			fmt.Fprintln(w, "Binary files differ")
 			continue
 		}

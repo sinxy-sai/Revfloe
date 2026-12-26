@@ -165,34 +165,66 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 			return errors.New("staged changes would be overwritten")
 		}
 	}
+	if err = r.checkSnapshot(to); err != nil {
+		return err
+	}
+	r.attr = r.attributesFor(idx.attrSource(), fromWork)
+	sparse, err := r.sparseRules()
+	if err != nil {
+		return err
+	}
+	skipped := func(name string) bool {
+		old := idx.normal(name)
+		return old.skip || old.id == "" && sparse.excluded(name)
+	}
+	attributesChanged := false
+	for name := range from {
+		if isAttrPath(name) && from[name] != to[name] {
+			attributesChanged = true
+		}
+	}
+	for name := range to {
+		if isAttrPath(name) && from[name] != to[name] {
+			attributesChanged = true
+		}
+	}
+	for name := range idx.entries {
+		if idx.normal(name).intent {
+			return fmt.Errorf("intent-to-add path must be staged or unstaged first: %s", name)
+		}
+	}
 	changed := map[string]bool{}
-	caseNames := map[string]string{}
 	for name, e := range to {
 		if err = r.checkPath(name); err != nil {
 			return err
 		}
-		if old, ok := caseNames[key(name)]; ok {
-			return fmt.Errorf("conflicting files %s and %s", old, name)
+		if skipped(name) {
+			if len(conflicts[name]) > 0 {
+				return fmt.Errorf("merge conflict outside sparse checkout: %s", name)
+			}
+			continue
 		}
-		caseNames[key(name)] = name
 		if e.mode != 0100644 && e.mode != 0100755 {
 			return fmt.Errorf("unsupported checkout mode %o: %s", e.mode, name)
 		}
-		if from[name] != e || abort {
+		if from[name] != e || abort || attributesChanged {
 			changed[name] = true
 		}
 	}
 	for name, e := range from {
+		if idx.normal(name).skip {
+			continue
+		}
 		if err = r.checkPath(name); err != nil {
 			return err
 		}
 		if !abort {
-			if e != to[name] {
+			if changed[name] || e != to[name] {
 				if _, err = r.watch(name, true); err != nil {
 					return err
 				}
 			}
-			disk, err := r.disk(name, e, false)
+			disk, err := r.disk(name, e)
 			if err != nil {
 				return err
 			}
@@ -204,10 +236,17 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 			changed[name] = true
 		}
 	}
-	return r.applyFiles(from, to, changed, func() error {
+	return r.applyFiles(from, to, to, changed, func() error {
+		idx.undo = nil
+		old := idx.entries
 		idx.entries = map[string][]record{}
 		for name, e := range to {
-			idx.entries[name] = []record{{entry: e}}
+			rec := record{entry: e, skip: sparse.excluded(name)}
+			if list := old[name]; len(list) == 1 && list[0].stage == 0 {
+				rec.skip = list[0].skip
+				rec.assume = list[0].assume && list[0].entry == e
+			}
+			idx.entries[name] = []record{rec}
 		}
 		for name, list := range conflicts {
 			idx.entries[name] = list
@@ -216,16 +255,20 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 	})
 }
 
-func (r *repo) applyFiles(from, to snapshot, changed map[string]bool, finish func() error) (result error) {
+func (r *repo) applyFiles(from, to, attrFiles snapshot, changed map[string]bool, finish func() error) error {
+	source := r.attributesFor(attrFiles, fromCheckout)
+	if r.attr != nil {
+		source.prior = r.attr.source
+	}
 	seen := map[string]bool{}
 	for name := range changed {
 		if err := r.checkPath(name); err != nil {
 			return err
 		}
-		if seen[key(name)] {
+		if seen[r.pathKey(name)] {
 			return fmt.Errorf("overlapping checkout paths: %s", name)
 		}
-		seen[key(name)] = true
+		seen[r.pathKey(name)] = true
 		if e, ok := to[name]; ok && e.mode != 0100644 && e.mode != 0100755 {
 			return fmt.Errorf("unsupported checkout mode %o: %s", e.mode, name)
 		}
@@ -250,10 +293,11 @@ func (r *repo) applyFiles(from, to snapshot, changed map[string]bool, finish fun
 		if obj.kind != "blob" {
 			return errors.New("expected blob")
 		}
-		if obj.data == nil {
-			obj.data = []byte{}
+		data, err := source.checkout(name, e, obj.data)
+		if err != nil {
+			return err
 		}
-		c.After = imageOf(obj.data, os.FileMode(e.mode))
+		c.After = imageOf(data, os.FileMode(e.mode))
 	}
 	return finish()
 }
@@ -389,7 +433,13 @@ func (r *repo) branch(name, start string, remove bool) error {
 	return r.update(ref, "", id, "branch: Created from "+branchSource(start))
 }
 
-func (r *repo) mergeFile(base, a, b entry, label string) (entry, bool, error) {
+func (r *repo) mergeFile(base, a, b entry, label, driver string) (entry, bool, error) {
+	if driver == "-" || driver == "=binary" {
+		if a.id == "" {
+			return b, false, nil
+		}
+		return a, false, nil
+	}
 	var content [3][]byte
 	for i, e := range []entry{base, a, b} {
 		if e.id == "" {
@@ -439,6 +489,7 @@ func (r *repo) mergeSnapshots(common, original, target snapshot, label string) (
 	var err error
 	files := snapshot{}
 	conflicts := map[string][]record{}
+	source := r.attributesFor(original, fromTree)
 	union := maps.Clone(common)
 	maps.Copy(union, original)
 	maps.Copy(union, target)
@@ -452,7 +503,11 @@ func (r *repo) mergeSnapshots(common, original, target snapshot, label string) (
 			e = b
 		default:
 			var clean bool
-			e, clean, err = r.mergeFile(x, a, b, label)
+			attrs, attrErr := source.collect(name)
+			if attrErr != nil {
+				return nil, nil, attrErr
+			}
+			e, clean, err = r.mergeFile(x, a, b, label, attrs["merge"])
 			if err != nil {
 				return nil, nil, err
 			}
@@ -591,7 +646,8 @@ func (r *repo) abortMerge() error {
 		}
 		changed[name] = true
 	}
-	return r.applyFiles(from, to, changed, func() error {
+	r.attr = r.attributesFor(idx.attrSource(), fromWork)
+	return r.applyFiles(from, to, original, changed, func() error {
 		if err := r.saveIndex(idx); err != nil {
 			return err
 		}

@@ -8,7 +8,7 @@
 | --- | --- |
 | `init [-b 分支] [目录]` | 创建工作仓库。`--git` 使用 .git，`--bare` 创建裸仓库 |
 | `clone [--git] [-b 分支] 源 [目录]` | 获取历史并检出指定分支，设置 origin |
-| `config 键 [值]` | 读取或设置本仓库的 user.name、user.email、core.autocrlf、core.logAllRefUpdates |
+| `config 键 [值]` | 读取或设置用户身份、日志、索引及[换行与路径配置](working-tree.md) |
 | `remote [-v]` | 列出远端及地址 |
 | `remote add 名称 地址`、`remote get-url 名称` | 添加远端或显示其地址 |
 | `fetch [远端]` | 下载对象并更新远端跟踪引用 |
@@ -21,6 +21,10 @@
 | 命令 | 作用 |
 | --- | --- |
 | `add 路径...`、`add -A` | 递归暂存路径或整个工作区，-f 可添加忽略文件 |
+| `add -N 路径`、`add --renormalize .` | 记录添加意向或按当前规则重新暂存跟踪项。`--sparse` 允许处理稀疏范围外的路径 |
+| `check-attr 属性... -- 路径...` | 查询[属性](attributes.md)。`-a` 列出所有已指定属性，`--cached` 使用索引，`--source 修订` 使用快照。`--stdin` 从标准输入读路径，`-z` 使用 NUL 分隔 |
+| `update-index --show-index-version`、`update-index --index-version 版本` | 查看或设置 2、3、4 版索引 |
+| `update-index 选项 路径...` | 修改 `--[no-]skip-worktree`、`--[no-]assume-unchanged`、`--chmod=+x` 或 `--chmod=-x`，详见[暂存区](index-and-staging.md) |
 | `rm [-r] [--cached] [-f] 路径...` | 删除跟踪项，--cached 保留磁盘文件 |
 | `check-ignore 路径...` | 显示命中忽略规则的路径 |
 | `status [-s]` | 显示暂存、未暂存、冲突和未跟踪路径 |
@@ -63,9 +67,10 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `hash-object [-w] [-t 类型] 文件` | 计算对象 ID，-w 保存对象 |
+| `hash-object [-w] [-t 类型] 文件` | 计算对象 ID，`-w` 保存对象。`--path 名称` 指定属性匹配路径，`--no-filters` 使用原始内容 |
 | `cat-file -p/-s/-t 对象` | 查看对象内容、大小或类型 |
-| `ls-files [-s]`、`ls-tree [-r] 修订` | 查看索引条目或目录树 |
+| `ls-files [-s] [-v] [-z] [路径...]` | 查看阶段与标志。`-u` 仅列冲突，`--resolve-undo` 查看解决记录，`--eol` 查看换行 |
+| `ls-tree [-r] 修订` | 查看目录树 |
 | `rev-parse 修订` | 解析 ID，也可通过 --git-dir、--show-toplevel 查询目录 |
 | `show-ref` | 列出引用和目标 ID |
 | `fsck [--no-reflogs]` | 检查 HEAD、引用、索引和引用日志的可达对象。可选择跳过引用日志 |

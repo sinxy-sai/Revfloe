@@ -1,6 +1,6 @@
 # 代码架构
 
-`cmd/revfloe` 是命令入口。实现位于 `internal/vcs`，通过一个 Go 包共享仓库、索引、快照和对象类型。程序运行时只依赖标准库。
+`cmd/revfloe` 是命令入口。实现位于 `internal/vcs`，通过一个 Go 包共享仓库、索引、快照和对象类型。字符集转换和 Unicode 规范化用到 `golang.org/x/text`，构建产物是独立的可执行文件。
 
 | 文件 | 负责的行为 |
 | --- | --- |
@@ -8,6 +8,9 @@
 | [repo.go](../internal/vcs/repo.go) | 仓库发现、配置、引用、路径和锁文件 |
 | [object.go](../internal/vcs/object.go) | 对象序列化、树、提交、对象 ID 与修订解析 |
 | [index.go](../internal/vcs/index.go) | 解析与写入 Git 索引，检查阶段和校验和 |
+| [index_cmd.go](../internal/vcs/index_cmd.go)、[split_index.go](../internal/vcs/split_index.go)、[resolve_undo.go](../internal/vcs/resolve_undo.go) | 索引命令、共享条目与冲突解决记录 |
+| [attributes.go](../internal/vcs/attributes.go)、[convert.go](../internal/vcs/convert.go) | 属性优先级、文本识别、换行、标识符及字符编码 |
+| [paths.go](../internal/vcs/paths.go)、[sparse.go](../internal/vcs/sparse.go) | 路径等价性、文件系统规则和稀疏路径选择 |
 | [work.go](../internal/vcs/work.go) | 暂存、移除、忽略规则、状态及差异 |
 | [history.go](../internal/vcs/history.go)、[lines.go](../internal/vcs/lines.go) | 提交图、合并、文件替换和错误回滚 |
 | [undo.go](../internal/vcs/undo.go) | 恢复、重置、提交重放和线性变基 |
@@ -20,9 +23,9 @@
 
 ## 三条执行路径
 
-**创建提交。** `add` 将磁盘内容保存为 blob 并写入索引。`commit` 从索引重建树，写 commit，随后将分支、HEAD 对应的日志和合并状态变动交给同一事务。
+**创建提交。** `add` 将磁盘内容按文件属性转换后保存为 blob 并写入索引。`commit` 从索引重建树，写 commit，随后将分支、HEAD 对应的日志和合并状态变动交给同一事务。
 
-**更新工作区。** 分支切换、快进和重放先准备目标快照。`transition` 核对索引及磁盘，`applyFiles` 预读文件和备份，最后执行索引与引用更新。写入错误触发回滚，进程退出后可通过 [recover](recovery.md) 完成或撤回同一份清单。
+**更新工作区。** 分支切换、快进和重放先准备目标快照。`transition` 核对索引及磁盘，`applyFiles` 根据目标属性转换文件并准备备份，最后执行索引与引用更新。写入错误触发回滚，进程退出后可通过 [recover](recovery.md) 完成或撤回同一份清单。
 
 **同步仓库。** `fetch` 解析远端引用，选择本地缺少的目标，按传输方式复制对象或解包。验证可达对象后移动跟踪引用。`pull` 进一步合并到当前分支。
 

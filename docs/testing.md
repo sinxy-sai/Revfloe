@@ -1,6 +1,6 @@
 # 测试方法
 
-在仓库根目录运行测试。为执行全部互操作用例，需让 PATH 中的 Git 可以执行 `git init -b`、`git upload-pack` 和 `git receive-pack`。缺少 Git 时，依赖 Git 的测试会跳过，使用 `-v` 查看详情。
+在仓库根目录运行测试。为执行全部互操作用例，建议使用 Git 2.44 或更高版本，需支持稀疏索引和 `builtin_objectmode`。PATH 中的 Git 应能执行 `git init -b`、`git upload-pack` 和 `git receive-pack`。缺少 Git 时，依赖 Git 的测试会跳过，使用 `-v` 查看详情。
 
 ```sh
 go test -count=1 -v ./...
@@ -11,12 +11,23 @@ go vet ./...
 | 测试文件 | 主要验证项 |
 | --- | --- |
 | [vcs_test.go](../internal/vcs/vcs_test.go) | Git 树和索引对照、Windows 路径、工作区保护、冲突阶段、双副本同步、gc 后克隆 |
+| [index_compat_test.go](../internal/vcs/index_compat_test.go) | Git v2 至 v4、标志、拆分和稀疏索引、损坏数据、冲突重建 |
+| [attributes_test.go](../internal/vcs/attributes_test.go) | 规则优先级、换行、编码、对象 ID、工作区与索引字节、失败时保留索引 |
+| [paths_test.go](../internal/vcs/paths_test.go) | NTFS 设备名、目录别名、大小写与 Unicode 规范化、父目录保护 |
 | [undo_test.go](../internal/vcs/undo_test.go) | 路径恢复、重置失败回滚、撤销和重放、换行及配置、远端默认分支 |
 | [lines_test.go](../internal/vcs/lines_test.go) | 三方文本编辑及取消合并时保留无关文件 |
 | [transport_test.go](../internal/vcs/transport_test.go) | Git 作为 HTTP 服务端、无 Git 运行、损坏的对象、索引和差分 |
 | [server_test.go](../internal/vcs/server_test.go) | Git 作为客户端，访问 Revfloe 回环服务并测试拒绝写入 |
 | [reflog_test.go](../internal/vcs/reflog_test.go) | 与 Git 双向核对日志、日期定位、过期、删除、裸仓库策略和远端同步 |
 | [transaction_test.go](../internal/vcs/transaction_test.go) | 子进程退出、二次中断、锁归属、备份损坏、外部编辑、多个引用和空文件 |
+
+## 单独验证工作区兼容性
+
+```sh
+go test ./internal/vcs -run 'Test(Index|GitSplit|GitSparse|ResolveUndo|Attribute|TextAndBinary|Normalization|CoreLine|WorkingTree|PortablePath|ParentProtection|PlatformPaths)' -v -count=1
+```
+
+在 Windows 和 Linux 各跑一遍。两端使用各自的临时文件系统。测试在 Windows 上检查大小写别名，在 Linux 上同时创建大小写不同的路径。若 Windows 账户没有创建符号链接的权限，父目录链接检查可在 Linux 上执行。
 
 ## 单独验证恢复
 

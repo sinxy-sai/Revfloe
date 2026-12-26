@@ -1,6 +1,6 @@
 # 与 Git 互操作
 
-Revfloe 使用 Go 标准库读写 SHA-1 仓库。可执行文件不启动 Git 子进程。测试会调用独立的 Git 程序核对双方看到的数据。
+Revfloe 用 Go 直接读写 SHA-1 仓库。可执行文件不启动 Git 子进程。测试会调用独立的 Git 程序核对双方看到的数据。
 
 ## 选择仓库目录
 
@@ -19,7 +19,9 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 | --- | --- |
 | 对象与引用 | 对比 Git 的提交 ID、树、附注标签及 `git fsck --strict` |
 | [引用日志](https://git-scm.com/docs/git-reflog) | 交替使用 Git 与 Revfloe 写入，核对 `HEAD@{1}`、分支选择器及格式化输出 |
-| [索引格式](https://git-scm.com/docs/gitformat-index) | DIRC v2、SHA-1 尾校验、按路径排序、冲突阶段与 `git ls-files -s` |
+| [索引格式](https://git-scm.com/docs/gitformat-index) | DIRC v2、v3、v4，拆分和稀疏索引展开，冲突阶段与解决记录，SHA-1 尾校验 |
+| [索引标志](https://git-scm.com/docs/git-update-index) | 双向验证跳过工作区、假定未修改、添加意向、可执行位 |
+| [属性和转换](attributes.md) | 核对 `git check-attr`、`git ls-files --eol`、`git hash-object` 以及检出后的文件字节 |
 | [打包对象](https://git-scm.com/docs/gitformat-pack) | Git 执行 gc 后读取 v2 包索引、压缩树、提交、blob 及差分对象 |
 | [Smart HTTP](https://git-scm.com/docs/gitprotocol-http) | Revfloe 客户端访问 Git 的上传和接收服务，Git 客户端访问 Revfloe 本机服务 |
 | [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0 引用公告、want/have、pack、单分支推送和状态回报 |
