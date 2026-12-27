@@ -198,7 +198,7 @@ func TestPartialLocal(t *testing.T) {
 	equal(t, runAt(t, limited, "promisor", "list"), head)
 	runAt(t, limited, "fetch", "--refetch", "--no-filter")
 	equal(t, runAt(t, limited, "promisor", "list"), "")
-	reject(t, d, "clone", "--filter=tree:0", src, "bad")
+	reject(t, d, "clone", "--filter=tree:-1", src, "bad")
 }
 func TestPartialSparseClone(t *testing.T) {
 	d, src := projectFixture(t)

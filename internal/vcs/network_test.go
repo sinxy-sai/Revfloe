@@ -25,6 +25,22 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	switch os.Getenv("REVFLOE_TEST_PROCESS") {
+	case "lfs-ssh":
+		last := os.Args[len(os.Args)-1]
+		if last == "-G" {
+			os.Exit(0)
+		}
+		for _, op := range []string{"upload", "download"} {
+			if (strings.HasPrefix(last, "git-lfs-transfer ") || strings.Contains(strings.Join(os.Args, " "), "git-lfs-transfer ")) && strings.HasSuffix(last, op) {
+				if err := Run([]string{"lfs-transfer", os.Getenv("REVFLOE_TEST_BARE"), op}, os.Stdout); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(51)
+				}
+				os.Exit(0)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "unexpected fixture invocation %q\n", os.Args[1:])
+		os.Exit(52)
 	case "editor":
 		testEditor()
 	case "stdio":

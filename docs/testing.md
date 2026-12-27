@@ -57,6 +57,19 @@ REVFLOE_GIT_TEST_DIR=/path/to/git/t go test -count=1 -v ./internal/vcs -run '^Te
 
 [测试适配器](../internal/vcs/upstream_test.go)只读取 [Git v2.44.0 的 t1402](https://github.com/git/git/blob/v2.44.0/t/t1402-check-ref-format.sh) 中声明的引用名、选项、有效性和规范化期望，不执行上游 Shell 脚本。该版本有 94 条可提取用例。输出包含执行条数，失败时会列出原始用例和结果。没有设置路径时仅跳过上游数据测试。依赖切换分支的场景由本地测试另行对照。这个基准不能代表整个 Git 测试套件的通过率。
 
+### 运行官方脚本
+
+[Git 上游回归说明](git-regression.md)给出了全量和指定脚本两种运行方式。脚本入口是 [scripts/test-git-upstream.sh](../scripts/test-git-upstream.sh)，使用独立的已构建 Git 源码树。其退出状态与 Go 测试分开记录。
+
+### 本轮重点回归
+
+```sh
+go test -count=1 -v ./internal/vcs -run 'Test(LocalEditing|AutoStage|SelectiveStash|RefOperation|UpstreamRef|RefPredicates|ReviewCommands|ToolsAndFilters)'
+go test -count=1 -v ./internal/vcs -run 'Test(RefMigration|LinkedTables|GitLinkedTable|WriteSplit|GraphChain|LFS|DepthFilter|ConflictedVirtualBase|SubtreeStrategy)'
+```
+
+[进程中断测试](../internal/vcs/migrate_refs_test.go)在分支改名以及引用迁移写入清单和配置后强制退出子进程，分别验证回滚和继续。它能覆盖中途退出，物理断电后的落盘保证还取决于文件系统。
+
 ## 验证项目和日常命令
 
 ```sh

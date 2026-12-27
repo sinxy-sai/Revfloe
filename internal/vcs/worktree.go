@@ -136,9 +136,6 @@ func (r *repo) branchAvailable(ref string) error {
 	return nil
 }
 func (r *repo) addWorktree(dest, start string, opt options) error {
-	if r.tables {
-		return errors.New("linked reftable worktrees require separate stacks")
-	}
 	branch := opt["-b"]
 	if opt.has("--detach") && opt.has("-b") {
 		return errors.New("cannot create a branch when detaching")
@@ -220,9 +217,15 @@ func (r *repo) addWorktree(dest, start string, opt options) error {
 			os.RemoveAll(admin)
 		}
 	}()
-	child := &repo{sha256: r.sha256, dir: admin, root: root, common: common, shallow: r.shallow, promisor: r.promisor, filter: r.filter}
+	child := &repo{tables: r.tables, sha256: r.sha256, dir: admin, root: root, common: common, shallow: r.shallow, promisor: r.promisor, filter: r.filter}
 	for n, s := range map[string]string{"gitdir": filepath.ToSlash(marker), "commondir": "../..", "HEAD": id} {
 		if err = write(child.file(n), s+"\n"); err != nil {
+			return err
+		}
+	}
+	if r.tables {
+		local := &repo{dir: admin, sha256: r.sha256}
+		if err = local.initTable(headsPrefix + "revfloe-unborn"); err != nil {
 			return err
 		}
 	}

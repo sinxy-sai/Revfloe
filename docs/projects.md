@@ -19,14 +19,15 @@ revfloe sparse-checkout disable
 | 选择 | 影响 |
 | --- | --- |
 | `--depth=10` | 限制拿到的提交历史，见[浅仓库](remotes.md) |
+| `--filter=tree:0` | 延后下载树和文件。`tree:1` 保留根树，`tree:2` 再保留一层子树。搭配 `--no-checkout` 可避免立即取回工作树所需的对象 |
 | `--filter=blob:none` | 先拿提交和树，检出或查看内容时请求所需的文件对象 |
 | `--filter=blob:limit=1m` | 初始传输省略大小达到 1 MiB 的文件对象，也接受字节数和 k、m、g 后缀 |
 | `--sparse` | 初次只检出根目录文件。锥形规则还会保留选中目录各级祖先中的文件 |
 | `--no-checkout` 或 `-n` | 先建立引用，暂不写出工作区和索引内容 |
 
-过滤与稀疏检出可以组合使用。仅设置过滤时，首次完整检出仍要取回当前版本的所有文件。远端必须支持请求的过滤能力。支持本地路径、SSH、Smart HTTP 和支持过滤的 Git 协议服务。服务端会检查单独请求的文件对象是否能从公开引用到达。
+过滤与稀疏检出可以组合使用。仅设置过滤时，首次完整检出仍要取回当前版本的所有文件。远端必须支持请求的过滤能力。支持本地路径、SSH、Smart HTTP 和支持过滤的 Git 协议服务。服务端会检查单独请求的树或文件对象是否能从公开引用到达。
 
-`promisor list` 列出承诺提供而本地尚缺的文件对象。准备离线前可用 `promisor fetch` 补齐。`fetch --refetch --no-filter origin` 对选定的远端重新请求完整对象，并清除后续抓取使用的过滤条件。已有的 `.promisor` 标记会保留。设置 `GIT_NO_LAZY_FETCH=1` 后，读取缺失内容会失败。损坏的本地文件、缺失的提交和树仍会报错。
+`promisor list` 列出当前已知缺失的树或文件对象。取回上层树后可能发现更多对象。准备离线前可用 `promisor fetch` 补齐。`fetch --refetch --no-filter origin` 对选定的远端重新请求完整对象，并清除后续抓取使用的过滤条件。已有的 `.promisor` 标记会保留。设置 `GIT_NO_LAZY_FETCH=1` 后，读取缺失内容会失败。损坏的本地对象、缺失的提交和未被承诺提供的对象仍会报错。
 
 `sparse-checkout init` 初始化选择，`set` 替换范围，`add` 扩展，`reapply` 重用规则。`--stdin` 每行读取一个目录或模式。锥形目录是默认方式，`--no-cone` 接受常见的包含和排除模式。规则切换会保护本地改动，配置写入各工作树自己的 `config.worktree`。当前索引仍保存各个文件及其 `skip-worktree` 标志。
 
@@ -65,7 +66,31 @@ revfloe push origin main
 - `clone`、`pull` 和切换版本会尝试展开指针。设置 `GIT_LFS_SKIP_SMUDGE=1` 可先保留指针。
 - `lfs fetch origin` 只下载，`lfs checkout` 使用缓存替换指针，`lfs pull origin` 合并这两步。已有手工修改会保留。
 - `lfs push origin main` 可单独上传。`fetch`、`push` 和 `fsck` 的 `--all` 会遍历本地引用可达的历史，可能需要较长时间。
-- 支持本地仓库和 [HTTP Batch API 的 basic 传输](https://github.com/git-lfs/git-lfs/blob/main/docs/api/batch.md)。Git 使用 SSH 时，可通过 `revfloe config lfs.url https://example.org/team/repo.git/info/lfs` 单独指定 LFS 地址。Revfloe 本机服务提供下载，启用 `--allow-push` 后也可上传，鉴权沿用[服务配置](network.md)。
+- 支持本地仓库、[HTTP Batch API 的 basic 传输](https://github.com/git-lfs/git-lfs/blob/main/docs/api/batch.md)和 [Git LFS 纯 SSH 传输](https://github.com/git-lfs/git-lfs/blob/main/docs/proposals/ssh_adapter.md)。SSH 对端需要提供 `git-lfs-transfer`。可由已授权的 SSH 服务将指定裸仓库的请求路由至 `revfloe lfs-transfer 仓库路径 upload` 或 `download`。访问控制由该服务负责。
+- 远端仅支持 HTTPS LFS 时，可用 `revfloe config lfs.url https://example.org/team/repo.git/info/lfs` 指定地址。本机 HTTP 服务默认只读，启用 `--allow-push` 后允许上传，鉴权沿用[服务配置](network.md)。
+
+### 协调二进制文件编辑
+
+在开始修改前申请[文件锁](https://github.com/git-lfs/git-lfs/blob/main/docs/api/locking.md)。下列命令使用默认远端，也可以指定 `--remote=origin`。提交并推送文件后再解锁。
+
+```sh
+revfloe lfs lock artwork.bin
+revfloe lfs locks --verify --json
+revfloe lfs unlock artwork.bin
+```
+
+同一路径已有锁时，重复申请会失败。锁用于协作提示，客户端不会阻止所有未持锁的写入。内置 HTTP 和 SSH 服务使用同一个服务身份。多用户部署需要上层认证和授权。SSH 对端需要声明 `locking` 能力。
+
+### 迁移已有历史
+
+先备份引用和 LFS 缓存，确认工作区干净、历史完整。以下两步都只预览。
+
+```sh
+revfloe lfs migrate info --include="*.bin"
+revfloe lfs migrate import --include="*.bin" --dry-run
+```
+
+确认后去掉 `--dry-run` 才会改写历史。`import` 将文件换成指针，`export` 展开指针。默认处理当前分支可达的历史，`--include-ref=refs/heads/main` 可指定分支，`--everything` 选择本地分支和标签。提交 ID 会改变，迁移前应与协作者约定同步方式。签名提交、嵌套标签和签名标签会阻止改写。预览统计不会执行写入阶段的全部校验。
 
 ## 多工作树和符号链接
 
@@ -92,6 +117,8 @@ revfloe stash show -p 'stash@{0}'
 revfloe stash pop --index
 revfloe clean -nd
 ```
+
+`revfloe stash push -- src/main.go` 只保存指定路径。`revfloe stash push -p -- src` 会逐块询问，输入 `y` 选中、`n` 跳过、`s` 拆分可再分的块。分块模式默认保留暂存区，可用 `--no-keep-index` 取消。二进制文件按整份处理。
 
 `stash push` 保存工作区和索引，`-u` 包含未跟踪文件，`-a` 进一步包含忽略文件，`-k` 保留已暂存改动。`apply` 保留储藏记录，`pop` 仅在应用成功后删除记录，`--index` 恢复暂存状态。冲突会保留冲突阶段和原有储藏。`drop` 删除一项，`clear` 删除全部记录。储藏通过 `refs/stash`、引用日志和多父提交与 Git 互通。
 

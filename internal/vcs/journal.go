@@ -357,7 +357,7 @@ func priority(c *change) int {
 		return 0
 	case c.Name == "index":
 		return 1
-	case c.Name == tableList:
+	case c.Name == tableList || c.Name == "worktree-"+tableList:
 		return 5
 	case c.Name == "HEAD":
 		return 4

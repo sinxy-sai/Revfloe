@@ -219,7 +219,10 @@ func (r *repo) symbolicTarget(name string) (string, error) {
 
 // Remove both the loose override and any packed value in one transaction.
 // A peeled annotation immediately belongs to its preceding packed tag.
-func (r *repo) deleteRefs(refs map[string]string) error {
+func (r *repo) deleteRefs(refs map[string]string) error { return r.dropRefs(refs, "") }
+
+// A branch rename has already arranged to redirect HEAD in this transaction.
+func (r *repo) dropRefs(refs map[string]string, renaming string) error {
 	if len(refs) == 0 {
 		return nil
 	}
@@ -228,7 +231,7 @@ func (r *repo) deleteRefs(refs map[string]string) error {
 		return err
 	}
 	for _, ref := range keys(refs) {
-		if ref == "HEAD" || ref == head || refs[ref] == "" {
+		if ref == "HEAD" || ref == head && ref != renaming || refs[ref] == "" {
 			return fmt.Errorf("refusing to delete %s", ref)
 		}
 		if err := r.expectRef(ref, refs[ref]); err != nil {

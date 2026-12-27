@@ -16,9 +16,22 @@ func (r *repo) reachable(tips []string, stop map[string]bool) ([]string, error) 
 // Traversal for transfer needs tree entries and commit parents. Blob
 // contents are opened only by the pack writer, or by explicit verification.
 func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, verify bool) ([]string, error) {
-	stack := make([]entry, 0, len(tips))
+	type pendingObject struct {
+		entry
+		depth int
+	}
+	stack := make([]pendingObject, 0, len(tips))
+	var depths map[string]int
+	if r.treeLimit != nil {
+		depths = map[string]int{}
+	}
+	push := func(e entry, depth int) {
+		if r.treeLimit == nil || depth < *r.treeLimit {
+			stack = append(stack, pendingObject{e, depth})
+		}
+	}
 	for _, id := range tips {
-		stack = append(stack, entry{id: id})
+		push(entry{id: id}, -1)
 	}
 	seen := map[string]bool{}
 	for len(stack) > 0 {
@@ -26,8 +39,11 @@ func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, ve
 		item := stack[i]
 		stack = stack[:i]
 		id := item.id
-		if seen[id] || stop[id] {
+		if stop[id] || seen[id] && (depths == nil || item.mode != 040000 || depths[id] <= item.depth) {
 			continue
+		}
+		if depths != nil {
+			depths[id] = item.depth
 		}
 		if target != nil {
 			found, err := target.hasObject(id)
@@ -44,7 +60,7 @@ func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, ve
 		}
 		o, err := r.readLocal(id)
 		if err != nil {
-			if verify && blobMode(item.mode) && r.promised(id) {
+			if verify && (blobMode(item.mode) || item.mode == 040000) && r.promised(id) {
 				if has, e := r.hasObject(id); e == nil && !has {
 					continue
 				}
@@ -57,12 +73,12 @@ func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, ve
 			if err != nil {
 				return nil, err
 			}
-			stack = append(stack, entry{id: c.tree})
+			push(entry{mode: 040000, id: c.tree}, 0)
 			if r.shallow[id] {
 				continue
 			}
 			for _, parent := range c.parents {
-				stack = append(stack, entry{id: parent})
+				push(entry{id: parent}, -1)
 			}
 		case "tree":
 			tree, err := r.decodeTree(o.data)
@@ -83,11 +99,11 @@ func (r *repo) walkObjects(tips []string, stop map[string]bool, target *repo, ve
 							continue
 						}
 					}
-					stack = append(stack, child)
+					push(child, max(0, item.depth)+1)
 				}
 			}
 		case "tag":
-			stack = append(stack, entry{id: field(o.data, "object")})
+			push(entry{id: field(o.data, "object")}, -1)
 		case "blob":
 		default:
 			return nil, errors.New("unknown Git object type")
@@ -443,7 +459,15 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 		}
 		return nil
 	}
-	checkout := func(files snapshot, finish func() error) error {
+	checkout := func(id string, finish func() error) error {
+		var files snapshot
+		if !opt.has("--no-checkout") {
+			var e error
+			files, e = r.files(id)
+			if e != nil {
+				return e
+			}
+		}
 		err := r.mutate("clone", func() error {
 			if opt.has("--no-checkout") {
 				return finish()
@@ -457,11 +481,7 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		files, err := r.files(id)
-		if err != nil {
-			return err
-		}
-		return checkout(files, func() error { return r.setHead("HEAD", "", id, "clone: from "+name) })
+		return checkout(id, func() error { return r.setHead("HEAD", "", id, "clone: from "+name) })
 	}
 	ref, err := branchRef(branch)
 	if err != nil {
@@ -481,11 +501,7 @@ func cloneRepo(src, dest string, opt options, w io.Writer) error {
 		}
 		return r.mutate("clone", func() error { return r.setHead(ref, "", "", "clone") })
 	}
-	files, err := r.files(target)
-	if err != nil {
-		return err
-	}
-	return checkout(files, func() error {
+	return checkout(target, func() error {
 		msg := "clone: from " + name
 		if err := r.moveRef(ref, "", target, msg, false); err != nil {
 			return err

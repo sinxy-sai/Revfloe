@@ -149,6 +149,12 @@ func parseRefEdit(v []string) (refEdit, error) {
 	return x, validRef(x.name)
 }
 func (r *repo) editRefs(a []string, o options, w io.Writer) error {
+	if !o.has("--stdin") && len(a) > 0 && pseudoRef(a[0]) && a[0] != "FETCH_HEAD" {
+		return r.editPseudo(a, o)
+	}
+	if !r.tables && !o.has("--stdin") && o.has("-d") && len(a) == 1 && legacyLooseRef(a[0]) {
+		return r.deleteLegacyRef(a[0])
+	}
 	var edits []refEdit
 	if o.has("--stdin") {
 		if len(a) != 0 {
@@ -559,6 +565,26 @@ func (r *repo) refAtom(name, id, head, atom string) (string, error) {
 var atomRE = regexp.MustCompile("%%|%[a-fA-F0-9]{2}|%\\([^)]+\\)")
 
 func (r *repo) listRefs(cmd string, a []string, o options, w io.Writer) error {
+	if cmd == "show-ref" {
+		var modes []string
+		for _, m := range []string{"--exists", "--exclude-existing", "--verify"} {
+			if o.has(m) {
+				modes = append(modes, m)
+			}
+		}
+		if len(modes) > 1 {
+			return fmt.Errorf("%s cannot be used together", strings.Join(modes, " and "))
+		}
+		if o.has("--exists") {
+			if len(a) != 1 {
+				return errors.New("expected one ref")
+			}
+			return r.refExists(a[0])
+		}
+		if o.has("--exclude-existing") {
+			return r.excludeRefs(o, w)
+		}
+	}
 	refs, e := r.refs()
 	if e != nil {
 		return e
@@ -576,6 +602,17 @@ func (r *repo) listRefs(cmd string, a []string, o options, w io.Writer) error {
 			return ErrNoMatch
 		}
 		for _, v := range a {
+			if pseudoRef(v) {
+				refs[v], e = r.resolve(v)
+				if e != nil {
+					return e
+				}
+			}
+			if refs[v] != "" {
+				if _, e = r.readLocal(refs[v]); e != nil {
+					return e
+				}
+			}
 			if refs[v] == "" {
 				return ErrNoMatch
 			}
@@ -607,7 +644,7 @@ func (r *repo) listRefs(cmd string, a []string, o options, w io.Writer) error {
 				continue
 			}
 		}
-		match := len(a) == 0
+		match := len(a) == 0 || show && name == "HEAD" && o.has("--head")
 		for _, p := range a {
 			if show {
 				match = match || name == p || !o.has("--verify") && strings.HasSuffix(name, "/"+p)

@@ -51,6 +51,12 @@ func (r *repo) lfsTransfer(p lfsPointer, remote string, push bool) error {
 	if err != nil {
 		return err
 	}
+	if ep.scheme == "ssh" {
+		if r.setting("lfs", "sshtransfer") == "never" {
+			return errors.New("LFS SSH transport disabled")
+		}
+		return withLFSSSH(ep, push, func(s *lfsWire) error { return r.sshObject(s, p, push) })
+	}
 	if ep.scheme == "" {
 		peer, err := openRepo(ep.location, false)
 		if err != nil {

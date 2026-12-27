@@ -5,7 +5,7 @@
 
 # Revfloe 文档
 
-本文档针对 Go 版本 0.12.0-dev。先运行 `revfloe --version` 确认正在使用的程序。
+本文档针对 Go 版本 0.13.0-dev。先运行 `revfloe --version` 确认正在使用的程序。
 
 ## 使用 Revfloe
 
@@ -23,6 +23,7 @@
 - [命令与参数](commands.md)
 - [分支、撤销与多人协作](workflows.md)
 - [与 Git 的互操作性](compatibility.md)
+- [Git 官方测试结果与复现](git-regression.md)
 - [当前限制与下一步](limitations.md)
 
 ## 理解仓库

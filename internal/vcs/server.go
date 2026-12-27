@@ -55,6 +55,10 @@ func (r *repo) serviceHandler(writable bool, auth *serviceAuth) http.Handler {
 			http.Error(w, "local clients only", http.StatusForbidden)
 			return
 		}
+		if req.URL.Path == lockRoute || strings.HasPrefix(req.URL.Path, lockRoute+"/") {
+			r.serveLocks(w, req, writable, auth)
+			return
+		}
 		if strings.HasPrefix(req.URL.Path, lfsRoute) {
 			r.serveLFS(w, req, writable, auth)
 			return

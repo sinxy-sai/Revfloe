@@ -33,9 +33,32 @@ revfloe -C project rev-parse --show-ref-format
 
 [Reftable](https://git-scm.com/docs/reftable) 把引用、符号引用和引用日志保存在不可变表中。一次事务通过替换 `reftable/tables.list` 一起发布引用和日志。`refs verify` 检查引用及目标对象，`refs optimize` 合并表。普通引用仓库可用 `pack-refs --all` 收拢松散引用。不要手动编辑占位 HEAD 文件，也不要直接改配置来转换已有库。
 
+### 切换引用存储
+
+```sh
+revfloe rev-parse --show-ref-format
+revfloe refs migrate --ref-format=reftable --dry-run
+revfloe refs migrate --ref-format=reftable
+revfloe refs verify
+```
+
+迁移在主工作树或裸仓库中执行，保留引用、符号引用和引用日志。`--ref-format=files` 可迁回普通引用。迁移前先备份，完成合并和变基，移除链接工作树，停止其他写入。迁移过程中断可按[事务恢复指南](recovery.md)回滚或继续。对象的 SHA-1 或 SHA-256 格式保持不变。
+
+使用 Reftable 时也能用 `worktree add` 添加链接工作树。分支由多个工作树共享，每个工作树保留自己的 HEAD、HEAD 日志和索引。对照 Git 时需要支持 Reftable 的版本。
+
 ## 提交图和对象定位
 
 [提交图](https://git-scm.com/docs/gitformat-commit-graph)保存提交与父节点的位置、根树、时间和代数。`merge-base` 和单个起点的 `rev-list --count` 会使用它。`commit-graph write --append --reachable` 复用已有记录并扫描新增历史，最终发布单个文件。也可将每行一个完整提交 ID 传给 `commit-graph write --stdin-commits`。缺失记录会回到对象库查询。
+
+如果经常抓取新历史，可用以下命令建立分层提交图并启用路径查询加速。
+
+```sh
+revfloe commit-graph write --reachable --split --changed-paths
+revfloe commit-graph verify
+revfloe rev-list HEAD -- src/main.go
+```
+
+`--split=no-merge` 保留已有图层并追加新层，`--split=replace` 重建为单层链。`--changed-paths` 为相对第一父提交发生变化的路径生成 Bloom 过滤器，`--no-changed-paths` 关闭生成。路径筛选只会用过滤器排除确定没有变化的提交，可能命中的提交仍要查看树。遇到不适用的路径、浅边界或替换对象时回到普通遍历。
 
 [多包索引](https://git-scm.com/docs/gitformat-pack)为同一对象选择一个包和偏移。新增且尚未编入的包仍能查到。`multi-pack-index repack --batch-size=16m` 从小包开始，至少选择两个可合并的普通包。批量大小是目标值。`expire` 只清理已经有经校验副本的冗余包。已有 `.keep`、`.promisor` 或 `.mtimes` 的包受到保护。
 

@@ -80,6 +80,17 @@ func (v revision) pretty(o options, names map[string]string) string {
 		}
 	}
 	switch {
+	case format == "raw":
+		var raw strings.Builder
+		fmt.Fprintf(&raw, "%scommit %s%s\ntree %s\n", v.side, id, visible, c.tree)
+		for _, p := range c.parents {
+			fmt.Fprintln(&raw, "parent", p)
+		}
+		fmt.Fprintf(&raw, "author %s\ncommitter %s\n\n", c.author, c.committer)
+		if c.message != "" {
+			raw.WriteString("    " + strings.ReplaceAll(strings.TrimRight(c.message, "\n"), "\n", "\n    "))
+		}
+		return raw.String()
 	case format == "oneline" || o.has("--oneline") && format == "":
 		return v.side + id + visible + " " + subject
 	case format == "medium" || format == "" && !o.has("--format"):

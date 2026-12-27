@@ -171,14 +171,32 @@ func (r *repo) mergeParents(parents []string, cfg mergeOptions) (snapshot, map[s
 }
 func (r *repo) rebuildMerge(parents []string, c commit, patch snapshot, cfg mergeOptions) (snapshot, map[string][]record, error) {
 	result, problems, e := r.mergeParents(parents, cfg)
-	if e != nil || len(problems) > 0 {
-		return result, problems, e
+	if e != nil {
+		return nil, nil, e
 	}
 	old, conflicts, e := r.mergeParents(c.parents, cfg)
 	if e != nil {
 		return nil, nil, e
 	}
-	if len(conflicts) > 0 || maps.Equal(old, patch) {
+	// Only reuse manual resolutions when all three original stage IDs and
+	// modes are unchanged. A changed input must stay visible to the user.
+	for name, list := range problems {
+		prior, ok := conflicts[name]
+		if !ok || indexStages(prior) != indexStages(list) {
+			continue
+		}
+		setSnapshotEntry(result, name, patch[name])
+		delete(problems, name)
+	}
+	if len(problems) > 0 {
+		return result, problems, nil
+	}
+	for name := range conflicts {
+		if result[name] != patch[name] && result[name] != old[name] {
+			setSnapshotEntry(old, name, patch[name])
+		}
+	}
+	if maps.Equal(old, patch) {
 		return result, nil, nil
 	}
 	return r.combine(old, result, patch, cfg)

@@ -18,31 +18,33 @@ const metadata = ".revfloe"
 var errNoRepo = errors.New("no Revfloe or Git repository")
 
 type repo struct {
-	sha256, tables bool
-	cfg            *[]cfgEntry
-	cfgErr         error
-	runOpts        options
-	replacements   map[string]string
-	pushEnv        []string
-	pushURL        string
-	indexFile      string
-	stack          *refStack
-	graph          *commitGraph
-	multi          *multiIndex
-	bootstrap      *wireSession
-	graphChecked   bool
-	common         string // shared gitdir, only set for linked worktrees
-	omit           *int64
-	filter         string
-	promisor       string
-	receiving      bool
-	fetching       bool
-	promises       map[string]bool
-	emptyDirs      []string
-	shallow        boundary
-	pathRules      *pathPolicy
-	settings       map[string]string
-	attr           *attributeSource
+	sha256, tables              bool
+	cfg                         *[]cfgEntry
+	cfgErr                      error
+	runOpts                     options
+	replacements                map[string]string
+	pushEnv                     []string
+	pushURL                     string
+	indexFile                   string
+	stack                       *refStack
+	sharedTables, privateTables *refStack
+	graph                       *commitGraph
+	multi                       *multiIndex
+	bootstrap                   *wireSession
+	graphChecked                bool
+	common                      string // shared gitdir, only set for linked worktrees
+	treeLimit                   *int
+	omit                        *int64
+	filter                      string
+	promisor                    string
+	receiving                   bool
+	fetching                    bool
+	promises                    map[string]bool
+	emptyDirs                   []string
+	shallow                     boundary
+	pathRules                   *pathPolicy
+	settings                    map[string]string
+	attr                        *attributeSource
 
 	tx           *transaction
 	onCheckpoint func(string)
@@ -62,6 +64,9 @@ func (r *repo) commonDir() string {
 	return r.dir
 }
 func (r *repo) file(name string) string {
+	if suffix, ok := strings.CutPrefix(name, "worktree-reftable/"); ok {
+		return filepath.Join(r.dir, "reftable", suffix)
+	}
 	if name == "index" && r.indexFile != "" {
 		return r.indexFile
 	}
@@ -238,6 +243,15 @@ func discover(path string, walk, recovery bool) (*repo, error) {
 	if err != nil {
 		return nil, err
 	}
+	var ceilings []string
+	for _, c := range filepath.SplitList(os.Getenv("GIT_CEILING_DIRECTORIES")) {
+		if filepath.IsAbs(c) {
+			if path, err := canonical(c); err == nil {
+				c = path
+			}
+			ceilings = append(ceilings, key(filepath.Clean(c)))
+		}
+	}
 	for {
 		for _, d := range []string{metadata, ".git", ""} {
 			dir := filepath.Join(p, d)
@@ -294,6 +308,11 @@ func discover(path string, walk, recovery bool) (*repo, error) {
 			return r, nil
 		}
 		parent := filepath.Dir(p)
+		for _, ceiling := range ceilings {
+			if ceiling == key(parent) {
+				return nil, fmt.Errorf("%w at %s", errNoRepo, path)
+			}
+		}
 		if !walk || parent == p {
 			return nil, fmt.Errorf("%w at %s", errNoRepo, path)
 		}

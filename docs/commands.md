@@ -38,7 +38,7 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 
 | 命令 | 作用 |
 | --- | --- |
-| `clone --filter=blob:none --sparse 源 [目录]` | 延后下载文件对象，初次只检出根目录。也可选 `--filter=blob:limit=1m`、`--no-checkout`、`--recurse-submodules` |
+| `clone --filter=blob:none --sparse 源 [目录]` | 延后下载文件对象，初次只检出根目录。也可选 `--filter=tree:1`、`--filter=blob:limit=1m`、`--no-checkout`、`--recurse-submodules` |
 | `fetch --refetch [--filter 规则 或 --no-filter] [远端]` | 忽略本地已有提交重新请求对象 |
 | `promisor list`、`promisor fetch` | 列出或批量取回仍缺少的文件对象 |
 | `sparse-checkout init`、`set`、`add`、`list`、`reapply`、`disable` | 管理可见目录。支持 `--no-cone`，锥形模式可用 `--sparse-index` 和 `--no-sparse-index` |
@@ -47,7 +47,9 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `lfs track 模式`、`untrack`、`ls-files`、`status`、`fsck` | 管理追踪规则、指针和缓存内容 |
 | `lfs fetch`、`pull`、`push`、`checkout` | 下载、展开和上传 LFS 文件 |
 | `worktree add [-b 分支 或 --detach] 目录 [起点]` | 添加链接工作树。另有 `list`、`remove`、`lock`、`unlock` 和 `prune` |
-| `stash push [-u] [-k] [-m 消息]` | 储藏本地工作。用 `list`、`show`、`apply`、`pop`、`drop`、`clear` 管理记录 |
+| `lfs lock 路径`、`lfs locks [--verify] [--json]`、`lfs unlock 路径` | 申请、检查和释放文件锁，支持 `--remote` 和按 `--id` 解锁 |
+| `lfs migrate info`、`import`、`export` | [先预览再迁移](projects.md)。`--include="*.bin"` 选路径，`--include-ref=refs/heads/main` 选分支 |
+| `stash push [-u] [-k] [-m 消息] [-- 路径...]` | 储藏指定路径。省略路径时处理整个工作区。用 `list`、`show`、`apply`、`pop`、`drop`、`clear` 管理记录 |
 | `clean -n [-d] [-x 或 -X] [-- 路径...]` | 预览清理范围。换成 `-f` 会实际删除文件 |
 | `grep [-invlFc] [--cached] 模式 [修订] [-- 路径...]` | 按内容搜索，支持 `-w`、`-I`、`--untracked` 和 `-q` |
 | `blame [-L 开始,结束] [修订] -- 文件` | 追踪各行的作者和来源，可选 `--line-porcelain` |
@@ -57,6 +59,8 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 
 完整工作流和适用条件见[多仓库、大文件和常用开发命令](projects.md)。
 
+使用 `revfloe stash push -p -- src` 逐块选择，默认保留暂存区。可用 `--no-keep-index` 改变此行为。分块模式不能和 `-u`、`-a` 合用。
+
 ## 工作区与索引
 
 | 命令 | 作用 |
@@ -65,6 +69,8 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `add -p [-- 路径...]`、`add -i` | 逐块选择或从菜单选择文件。`reset -p` 和 `restore --staged -p` 逐块撤回暂存 |
 | `add -N 路径`、`add --renormalize .` | 记录添加意向或按当前规则重新暂存跟踪项。`--sparse` 允许处理稀疏范围外的路径 |
 | `check-attr 属性... -- 路径...` | 查询[属性](attributes.md)。`-a` 列出所有已指定属性，`--cached` 使用索引，`--source 修订` 使用快照。`--stdin` 从标准输入读路径，`-z` 使用 NUL 分隔 |
+| `update-index --split-index`、`--no-split-index` | 切换[拆分索引和独立索引](index-and-staging.md) |
+| `update-index --add 路径`、`--remove 路径`、`--refresh` | 添加或移除条目、刷新文件状态。`--replace` 可处理文件和目录互换。也支持 `--cacheinfo` 和 `--index-info` |
 | `update-index --show-index-version`、`update-index --index-version 版本` | 查看或设置 2、3、4 版索引 |
 | `update-index 选项 路径...` | 修改 `--[no-]skip-worktree`、`--[no-]assume-unchanged`、`--chmod=+x` 或 `--chmod=-x`，详见[暂存区](index-and-staging.md) |
 | `rm [-r] [--cached] [-f] 路径...` | 删除跟踪项，--cached 保留磁盘文件 |
@@ -78,6 +84,7 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `diff --stat`、`--shortstat`、`--numstat` | 统计文件及行数。`-C` 检测复制，`--find-copies-harder` 包括未修改的源文件 |
 | `diff -U5 --diff-algorithm=histogram` | 支持 myers、minimal、patience、histogram，另有 `--word-diff`、`--color`、`-w`、`--binary`、`--exit-code` 和 `--quiet` |
 | `diff --ours -- 路径...` | 比较工作区文件与冲突阶段，也可用 `--base` 或 `--theirs` |
+| `commit -am 消息`、`commit [-a] --fixup=提交` | `-a` 同时提交已跟踪文件的修改和删除。`--fixup` 生成供 `rebase -i --autosquash` 使用的修正提交 |
 | `commit -m 消息`、`commit --amend [--no-edit]` | 提交暂存快照或改写最近一次提交，用 `--amend -m 消息` 替换说明 |
 | `restore --ours -- 路径...` | 还原本方文件。可改用 `--theirs` 选择另一方，或用 `--merge --conflict=diff3` 重建冲突。也支持 `checkout` |
 | `restore [--source 修订] [--staged] [--worktree] 路径...` | 恢复选定的暂存项或磁盘文件 |
@@ -89,12 +96,14 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `commit -S -m 消息`、`tag -s -m 消息 标签` | [签署提交和附注标签](integration.md)，`-u` 可为标签指定密钥 |
 | `verify-commit 提交`、`verify-tag 标签` | 验证 SSH 或 OpenPGP 签名，可用 `log --show-signature` 查看历史签名 |
 | `branch [名称 [起点]]`、`branch -d 名称` | 列出、创建或删除已合并的分支。--show-current 查看当前分支 |
+| `branch -m [旧名] 新名`、`branch -D 名称...` | 重命名分支，或跳过合并检查删除指定分支。`-M` 允许替换已有目标，仍保护已检出的分支 |
 | `branch -r`、`branch -a`、`branch -rd 远端/分支` | 查看远端跟踪分支、所有分支或删除本地跟踪引用 |
 | `branch -u 远端/分支 [本地分支]`、`branch --unset-upstream` | 设置或取消分支上游 |
 | `switch 分支`、`switch -c 新分支 [起点]`、`switch --detach 修订` | 切换、创建或分离 HEAD。`switch -` 返回上次检出位置 |
 | `checkout 分支`、`checkout -b 新分支 [起点]` | 切换或创建分支 |
 | `checkout 修订 空目录` | 导出普通文件快照 |
 | `merge [--ff-only] [-m 消息] 修订` | 另支持 `--no-ff`、`--no-commit`、`--allow-unrelated-histories` 和 `-X 选项` |
+| `merge -s 策略 分支` | [合并策略](merge-rebase.md)包括 `ort`、`recursive`、`resolve`、`subtree`、`ours` 和 `octopus` |
 | `merge one two`、`merge --squash topic` | 合并多个无冲突分支，或只准备压缩后的索引。`-s ours` 保留当前树，`-X ours` 只偏向冲突部分 |
 | `rerere [status / remaining / diff / forget 路径 / clear]` | 查看、记录和复用冲突解决，需先配置 `rerere.enabled true` |
 | `merge --continue`、`--abort`、`--quit` | 完成合并、还原合并前的状态或仅清除操作记录 |
@@ -103,6 +112,7 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `rebase --continue`、`--skip`、`--abort`、`--quit` | 继续、跳过冲突提交、还原起始状态或保留当前进度并退出 |
 | `rebase --edit-todo`、`rebase --show-current-patch` | 修改待执行的步骤或查看当前原始补丁，见[合并与变基](merge-rebase.md) |
 | `reset [模式] [修订]` | 支持 `--soft`、`--mixed`（默认）、`--hard` |
+| `tag -d 名称...`、`tag -f 名称 [修订]` | 删除本地标签或替换标签目标。远端保持原样 |
 | `tag [名称 [修订]]` | 列出或创建标签，`-a -m 消息` 创建附注标签 |
 | `cherry-pick [-n] [-x] [-m 父编号] 提交...` | 按参数顺序挑选提交，范围按从旧到新重放。`-n` 只更新工作区和索引 |
 | `revert [-n] [-m 父编号] 提交...` | 反向应用指定提交，范围按从新到旧处理。两种操作都支持 `--continue`、`--skip`、`--abort`、`--quit` |
@@ -110,6 +120,18 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `log --format=格式 --author 正则 --grep 正则` | 支持 `--since`、`--until`、`--committer`、`--follow -- 文件`、`-S文本`、`-G正则` 和 `-p` |
 | `rev-list [--count] [--parents] [--objects] 范围` | 列出提交和对象，`--left-right` 标注两侧，`--cherry-pick` 排除补丁等价的提交 |
 | `show [修订[:路径]]`、`show :2:路径` | 查看提交和差异、指定文件或冲突阶段。`-s` 隐藏差异 |
+
+## 审阅历史与外部工具
+
+| 命令 | 用途 |
+| --- | --- |
+| `describe [--tags] [--long] [--always] [修订]` | 按可达标签描述提交。默认选附注标签，`--tags` 包括轻量标签。`--dirty` 检查当前工作区 |
+| `shortlog -sne HEAD` | 按作者显示提交数量、邮箱，并按数量排序 |
+| `notes [--ref 名称] add -m 文本 [对象]` | 为对象附加说明，保留原对象 ID。另有 `show`、`list`、`edit`、`append`、`copy`、`remove`、`prune`、`get-ref` |
+| `range-diff main..old main..new` | 比较两个补丁系列。`--no-patch` 只显示配对摘要，`=`、`!`、`<`、`>` 分别表示相同、改动、移除、新增 |
+| `show-branch [分支...]` | 横向查看分支历史，`--merge-base` 查询共同祖先 |
+| `difftool --tool=名称 -- 路径` | 使用已配置的工具比较两侧临时文件，也支持 `-x 命令` |
+| `mergetool -t 名称 -- 路径` | 用外部工具解决冲突并暂存结果。参见[如何配置可信命令](attributes.md) |
 
 ## 补丁交换
 
@@ -144,10 +166,12 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | --- | --- |
 | `count-objects [-v] [-H]` | 统计松散对象、打包条目、包数、容量和重复副本 |
 | `verify-pack [-v] [包索引...]` | 校验当前仓库的一个或多个包，省略路径时检查全部包。`-v` 按索引顺序显示 ID、偏移、CRC32 |
+| `commit-graph write --reachable --split --changed-paths` | 创建增量图层和路径 Bloom 过滤器。`--split=replace` 重建单层链 |
 | `commit-graph write [--append]`、`commit-graph verify` | 按 `--reachable` 或 `--stdin-commits` 建图，校验父节点、树、时间和代数 |
 | `multi-pack-index write [--bitmap]`、`verify`、`repack [--batch-size=16m]`、`expire` | 写入、验证、整合小包或清除冗余包 |
 | `bitmap write`、`bitmap verify` | 为单个完整包创建位图，或验证已有的单包和多包位图 |
 | `rev-list --use-bitmap-index --count [--objects] HEAD` | 对单个起点加速计数。`--test-bitmap HEAD` 检验目标位图 |
+| `refs migrate --ref-format=reftable [--dry-run]` | 原地切换引用存储，指定 `files` 可迁回。迁移前移除链接工作树，详见[仓库格式](large-repositories.md) |
 | `pack-refs --all`、`refs optimize`、`refs verify` | 打包文件引用、合并 Reftable 栈或检查引用 |
 | `fsmonitor--daemon start`、`status`、`stop`、`run`、`query [2] [令牌]` | 启动、查询和停止文件监控，前台运行或输出变化路径 |
 | `maintenance run [--auto] [--task=任务]` | 按需运行维护，可重复选择任务，也可按 `--schedule` 选择任务组合 |
@@ -191,7 +215,7 @@ SSH、HTTP(S)、只读 `git://` 与访问控制的用法见[网络指南](networ
 | `ls-files [-s] [-v] [-z] [路径...]` | 查看阶段与标志。`-u` 仅列冲突，`--resolve-undo` 查看解决记录，`--eol` 查看换行 |
 | `ls-tree [-r] 修订` | 查看目录树 |
 | `rev-parse 修订` | 解析 ID，也可通过 --git-dir、--show-toplevel 查询目录，--is-shallow-repository 检查浅仓库，`--show-object-format` 和 `--show-ref-format` 查询存储格式 |
-| `show-ref` | 列出引用和目标 ID |
+| `show-ref`、`show-ref --verify 完整引用名` | 列出或核对引用。`--exists` 只检查引用本身，缺失时返回 2。`--exclude-existing` 从标准输入筛出尚不存在的引用 |
 | `fsck [--full] [--no-reflogs]` | 检查 HEAD、引用、索引和引用日志的可达对象。`--full` 还校验普通松散对象、已索引的 Pack 以及可用的提交图、多包索引和位图 |
 
 会改写文件或历史的命令先阅读[工作流](workflows.md)。

@@ -166,6 +166,9 @@ func (r *repo) diffCommand(cmd string, a []string, o options, w io.Writer) error
 	}
 	switch cmd {
 	case "diff-files":
+		if o.has("--raw") || o.has("--name-only") || o.has("--name-status") {
+			o["stat-only"] = ""
+		}
 		if len(a) != 0 {
 			return errors.New("expected paths after --")
 		}

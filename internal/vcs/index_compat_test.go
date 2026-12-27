@@ -121,8 +121,13 @@ func TestGitSplitIndex(t *testing.T) {
 	compareGit(t, d, "ls-files", "-s")
 	save(t, d, "file70", "local")
 	runAt(t, d, "add", "file70")
+	if !strings.Contains(contents(t, d, ".git/index"), "link") {
+		t.Fatal("lost split index during update")
+	}
+	compareGit(t, d, "ls-files", "-s")
+	runAt(t, d, "update-index", "--no-split-index")
 	if strings.Contains(contents(t, d, ".git/index"), "link") {
-		t.Fatal("stale split index")
+		t.Fatal("failed to materialize split index")
 	}
 	compareGit(t, d, "ls-files", "-s")
 	runAt(t, d, "commit", "-m", "standalone")

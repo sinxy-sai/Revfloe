@@ -104,7 +104,7 @@ func (r *repo) txPath(name string, work bool) (string, error) {
 	case sequenceFile, "CHERRY_PICK_HEAD", "REVERT_HEAD", "MERGE_RR", "REVFLOE_AUTOSTASH", "info/sparse-checkout", "config.worktree", "REVFLOE_BISECT", "HEAD", "index", "config", "packed-refs", "shallow", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "REVFLOE_MERGE", replayFile, "REBASE_HEAD", "FETCH_HEAD":
 	default:
 		ref := strings.TrimPrefix(name, "logs/")
-		if validRef(ref) != nil && !rrPath(name) && !tableMeta(name) {
+		if validRef(ref) != nil && !legacyLooseRef(ref) && !rrPath(name) && !tableMeta(name) {
 			return "", fmt.Errorf("unsupported metadata path: %s", name)
 		}
 	}
@@ -132,7 +132,7 @@ func (r *repo) watch(name string, work bool) (*change, error) {
 	if r.tx == nil {
 		return nil, errors.New("no active transaction")
 	}
-	if r.tables && !work && tableKey(name) {
+	if r.tables && r.tx.Operation != "migrate-refs" && !work && tableKey(name) {
 		return r.watchTable(name)
 	}
 	p, err := r.txPath(name, work)
@@ -228,7 +228,14 @@ func (r *repo) mutate(op string, plan func() error) error {
 	}
 	t := &transaction{Version: 1, Operation: op, IndexPath: r.indexFile, paths: map[string]*change{}}
 	r.tx = t
-	defer func() { r.tx = nil; r.stack = nil; r.cfg = nil; r.cfgErr = nil }()
+	defer func() {
+		r.tx = nil
+		r.stack = nil
+		r.privateTables = nil
+		r.sharedTables = nil
+		r.cfg = nil
+		r.cfgErr = nil
+	}()
 	if _, err = r.watch("HEAD", false); err != nil {
 		return err
 	}
@@ -236,7 +243,7 @@ func (r *repo) mutate(op string, plan func() error) error {
 	if err != nil {
 		return err
 	}
-	if ref != "HEAD" {
+	if ref != "HEAD" && op != "migrate-refs" {
 		if _, err = r.watch(ref, false); err != nil {
 			return err
 		}
@@ -257,7 +264,7 @@ func (r *repo) mutate(op string, plan func() error) error {
 	if err != nil && !errors.As(err, &conflict) {
 		return err
 	}
-	if r.tables {
+	if r.tables && op != "migrate-refs" {
 		if e := r.planTable(op == "compact-reftable"); e != nil {
 			return e
 		}

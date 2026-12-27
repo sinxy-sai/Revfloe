@@ -86,7 +86,7 @@ func (r *repo) restoreStages(args []string, opt options) error {
 			if err != nil {
 				return err
 			}
-			e, _, err = r.mergeFile(s, attrs, cfg.text)
+			e, _, err = r.mergeFile(s, attrs, cfg.text, name)
 			if err != nil {
 				return err
 			}

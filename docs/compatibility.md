@@ -2,6 +2,8 @@
 
 Revfloe 用 Go 直接读写 SHA-1 和 SHA-256 仓库。Git 网络协议由 Go 实现。SSH 连接使用 OpenSSH，HTTPS 可调用用户配置的凭据助手。测试会调用独立的 Git 程序核对双方看到的数据。
 
+项目测试会在临时仓库交替使用两个程序。另有一套[Git 官方脚本回归](git-regression.md)，记录每个脚本的退出状态、运行限制与复现方法。请结合实际使用的命令和选项判断兼容范围。
+
 ## 选择仓库目录
 
 | 当前情况 | 做法 |
@@ -18,10 +20,10 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 | 环节 | 验证 |
 | --- | --- |
 | 对象与引用 | 组合测试 SHA-1、SHA-256 和 files、Reftable。比较 Git 的提交 ID、树、标签、引用日志及 `git fsck --strict` |
-| [提交图](https://git-scm.com/docs/gitformat-commit-graph) | 双方交替建图并验证，覆盖多父提交和时间倒序 |
+| [提交图](https://git-scm.com/docs/gitformat-commit-graph) | 双方交替建图并验证，覆盖分层图、路径 Bloom 过滤器、多父提交和时间倒序 |
 | [位图与多包索引](large-repositories.md) | 交叉验证单包及多包位图，比较可达对象计数，校验增量合包结果 |
 | [引用日志](https://git-scm.com/docs/git-reflog) | 交替使用 Git 与 Revfloe 写入，核对 `HEAD@{1}`、分支选择器及格式化输出 |
-| [索引格式](https://git-scm.com/docs/gitformat-index) | DIRC v2、v3、v4，拆分索引展开、稀疏目录保留、冲突阶段与解决记录、两种哈希尾校验 |
+| [索引格式](https://git-scm.com/docs/gitformat-index) | DIRC v2、v3、v4，拆分索引读写与共享基文件复用、稀疏目录保留、冲突阶段与解决记录、两种哈希尾校验 |
 | [索引标志](https://git-scm.com/docs/git-update-index) | 双向验证跳过工作区、假定未修改、添加意向、可执行位 |
 | [历史与补丁](history-patches.md) | 将 `rev-list` 计数、补丁 ID、部分暂存和邮件导入结果树与 Git 对照。可交换 Git 二进制补丁 |
 | [合并与变基](merge-rebase.md) | 对照 Git 的改名结果、冲突索引阶段和文本标记，比较跨改名变基的最终树。变基进度由发起操作的程序管理 |
@@ -35,10 +37,12 @@ Revfloe 发现工作区时沿父目录查找 `.revfloe` 和 `.git`。应避免�
 | [传输协商](https://git-scm.com/docs/gitprotocol-pack) | v0、v1 引用公告、want/have、side-band-64k、分支与标签的原子推送、删除和逐条状态回报 |
 | [协议 v2](https://git-scm.com/docs/gitprotocol-v2) | ls-refs、unborn、symrefs、peel、fetch、wait-for-done、want-ref、object-info、Bundle URI 和 Packfile URI |
 | [引用映射与远端管理](remotes.md) | 用 Git 读取跟踪配置、符号引用和打包引用，核对改名、筛选、标签与清理 |
-| [部分克隆](projects.md) | Git 和 Revfloe 分别作为服务端，经 v0、v1、v2 过滤文件对象并按需获取，另测与浅仓库及稀疏检出组合 |
+| [分支、提交和审阅](commands.md) | 检查改名后的上游和日志、强制删除保护、`commit -a` 钩子回滚、`describe`、`shortlog`、`notes` 与 `range-diff` |
+| [引用迁移](large-repositories.md) | 对照 files 与 Reftable 往返迁移、工作树独立的 HEAD 日志，并在进程中断后验证继续与回滚 |
+| [部分克隆](projects.md) | Git 和 Revfloe 分别作为服务端，经 v0、v1、v2 过滤文件对象并按需获取，另测本地 `tree:0` 至 `tree:2` 的延迟获取、浅仓库和稀疏检出 |
 | [子模块与链接工作树](projects.md) | 交叉读取提交记录、gitfile 和共享分支，保护工作树独立的 HEAD 及索引 |
-| [Git LFS](projects.md) | 对照原生 git-lfs 的指针与对象校验，验证本地仓库、HTTP Batch 下载、上传、验证回调和只读限制 |
-| [日常开发](projects.md) | 两端交替保存和恢复 stash，对比 grep、blame、稀疏路径标志和符号链接。二分测试使用独立仓库 |
+| [Git LFS](projects.md) | 对照原生 git-lfs 的指针与对象校验，验证本地仓库、HTTP Batch 下载、上传、验证回调和只读限制。另测文件锁、迁移和 SSH 双向传输 |
+| [日常开发](projects.md) | 两端交替保存和恢复按路径及按块创建的 stash，对比 grep、blame、稀疏路径标志和符号链接。二分测试使用独立仓库 |
 | [离线交换](projects.md) | 原生 Git 验证并克隆 Revfloe 的 v2/v3 bundle，Revfloe 克隆、导入和验证 Git 的 bundle |
 | [浅克隆](remotes.md) | 与 Git 客户端及服务端双向验证深度、加深、补全、时间和排除引用，比较提交计数与边界 |
 | [SSH 与标准流](network.md) | Revfloe 客户端与 Git 上传、接收进程互通，Git 客户端直接调用 Revfloe 服务命令 |

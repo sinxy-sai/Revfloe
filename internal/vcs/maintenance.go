@@ -115,8 +115,12 @@ func (r *repo) maintenance(cmd string, opt options, w io.Writer) error {
 	if err = r.compact(plan, loose, w); err != nil {
 		return err
 	}
-	if !plan.dry && plan.expire >= 0 && len(r.shallow) == 0 && exists(r.file(graphPath)) {
-		if err = r.writeGraph(nil); err != nil {
+	if !plan.dry && plan.expire >= 0 && len(r.shallow) == 0 && (exists(r.file(graphPath)) || exists(r.file(graphChain))) {
+		var rebuild options
+		if exists(r.file(graphChain)) {
+			rebuild = options{"--split": "replace"}
+		}
+		if err = r.writeGraph(rebuild); err != nil {
 			return err
 		}
 	}

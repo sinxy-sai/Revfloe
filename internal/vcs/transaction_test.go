@@ -34,6 +34,10 @@ func TestTransactionCrashProcess(t *testing.T) {
 		}
 	}
 	switch os.Getenv("REVFLOE_TEST_ACTION") {
+	case "migrate-refs":
+		err = r.migrateRefs(options{"--ref-format": "reftable"}, io.Discard)
+	case "rename-branch":
+		err = r.mutate("branch", func() error { return r.renameBranch("main", "topic", false) })
 	case "deepen":
 		_, err = r.fetch("origin", nil, options{"--deepen": "2"}, io.Discard)
 	case "rebase":

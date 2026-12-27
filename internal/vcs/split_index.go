@@ -67,8 +67,7 @@ func splitBitmap(data []byte, limit int) (map[int]bool, []byte, error) {
 	return set, data[12+8*n:], nil
 }
 
-// A modified split index is published as a standalone index. Shared files
-// belong to Git and may still be referenced by another index or process.
+// A link refers to a checksummed immutable shared base.
 func (r *repo) mergeShared(link []byte, local []namedRecord) ([]namedRecord, error) {
 	var base []namedRecord
 	id := hex.EncodeToString(link[:r.hashSize()])

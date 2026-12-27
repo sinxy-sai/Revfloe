@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -14,12 +16,23 @@ func (r *repo) updateIndex(args []string, opt options, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if opt.has("--replace") || opt.has("--index-info") || opt.has("--cacheinfo") || opt.has("--add") || opt.has("--remove") || opt.has("--force-remove") || opt.has("--refresh") || opt.has("--stdin") || len(args) > 0 && len(opt) == 0 {
+		return r.updateEntries(idx, args, opt)
+	}
 	if opt.has("--show-index-version") {
 		if len(args) > 0 || len(opt) > 1 {
 			return errors.New("unexpected arguments for --show-index-version")
 		}
 		fmt.Fprintln(out, idx.version)
 		return nil
+	}
+	split := opt.has("--split-index") || opt.has("--no-split-index")
+	if split {
+		if opt.has("--split-index") && opt.has("--no-split-index") {
+			return errors.New("conflicting split index flags")
+		}
+		idx.split = opt.has("--split-index")
+		idx.shared = nil
 	}
 	if opt.has("--index-version") {
 		v, err := strconv.Atoi(opt["--index-version"])
@@ -29,7 +42,7 @@ func (r *repo) updateIndex(args []string, opt options, out io.Writer) error {
 		idx.version = uint32(v)
 	}
 	changeFlags := opt.has("--assume-unchanged") || opt.has("--no-assume-unchanged") || opt.has("--skip-worktree") || opt.has("--no-skip-worktree") || opt.has("--chmod")
-	if (len(args) > 0) != changeFlags || !changeFlags && !opt.has("--index-version") {
+	if (len(args) > 0) != changeFlags || !changeFlags && !split && !opt.has("--index-version") {
 		return errors.New("specify an index version or flags and file paths")
 	}
 	if opt.has("--skip-worktree") && opt.has("--no-skip-worktree") || opt.has("--assume-unchanged") && opt.has("--no-assume-unchanged") {
@@ -85,7 +98,28 @@ func (r *repo) listFiles(opt options, args []string, out io.Writer) error {
 	}
 	var paths []string
 	for _, arg := range args {
-		name, err := r.relative(arg)
+		var name string
+		if strings.ContainsAny(arg, "*?[") {
+			pattern := filepath.ToSlash(arg)
+			first := strings.IndexAny(pattern, "*?[")
+			cut := strings.LastIndexByte(pattern[:first], '/') + 1
+			dir := pattern[:cut]
+			if dir == "" {
+				dir = "."
+			}
+			// Resolve only the literal directory. Temporary directories can
+			// use a Windows 8.3 alias, and '*' is not a valid disk filename.
+			base, e := r.relative(dir)
+			if e != nil {
+				return e
+			}
+			name = path.Join(base, pattern[cut:])
+			if name == ".." || strings.HasPrefix(name, "../") {
+				return fmt.Errorf("invalid pathspec: %s", arg)
+			}
+		} else {
+			name, err = r.relative(arg)
+		}
 		if err != nil {
 			return err
 		}
@@ -94,7 +128,7 @@ func (r *repo) listFiles(opt options, args []string, out io.Writer) error {
 	matches := func(name string) bool {
 		k := r.pathKey(name)
 		for _, p := range paths {
-			if p == "" || p == k || strings.HasPrefix(k, p+"/") {
+			if glob, _ := path.Match(p, k); glob || p == "" || p == k || strings.HasPrefix(k, p+"/") {
 				return true
 			}
 		}
@@ -149,7 +183,7 @@ func (r *repo) listFiles(opt options, args []string, out io.Writer) error {
 			found := false
 			for name := range idx.entries {
 				k := r.pathKey(name)
-				if p == k || strings.HasPrefix(k, p+"/") {
+				if glob, _ := path.Match(p, k); glob || p == "" || p == k || strings.HasPrefix(k, p+"/") {
 					found = true
 					break
 				}

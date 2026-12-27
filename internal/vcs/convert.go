@@ -76,12 +76,6 @@ type conversion struct {
 
 func (r *repo) conversion(a attributes) (conversion, error) {
 	var c conversion
-	if strings.HasPrefix(a["filter"], "=") {
-		driver := a.value("filter")
-		if driver != "lfs" && r.boolean("filter \""+driver+"\"", "required", false) {
-			return c, fmt.Errorf("required filter %q is not supported", driver)
-		}
-	}
 	c.ident = a["ident"] == "+"
 	if a["working-tree-encoding"] == "+" {
 		return c, errors.New("working-tree-encoding requires an encoding name")
@@ -242,6 +236,10 @@ func (r *repo) clean(name string, raw []byte, prior entry, renormalize, check bo
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	raw, err = r.applyFilter(name, a.value("filter"), "clean", raw)
+	if err != nil {
+		return nil, err
+	}
 	data, err := transcode(raw, c.charset, true)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
@@ -309,5 +307,5 @@ func (s *attributeSource) checkout(name string, e entry, b []byte) ([]byte, erro
 	if out == nil {
 		out = []byte{}
 	}
-	return out, nil
+	return s.r.applyFilter(name, a.value("filter"), "smudge", out)
 }

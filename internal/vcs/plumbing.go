@@ -205,12 +205,16 @@ func (r *repo) commitTree(tree string, o options) (string, error) {
 	var b bytes.Buffer
 	fmt.Fprintln(&b, "tree", id)
 	if o.has("-p") {
+		seen := map[string]bool{}
 		for _, p := range strings.Split(o["-p"], "\x00") {
 			parent, e := r.commitID(p)
 			if e != nil {
 				return "", e
 			}
-			fmt.Fprintln(&b, "parent", parent)
+			if !seen[parent] {
+				fmt.Fprintln(&b, "parent", parent)
+				seen[parent] = true
+			}
 		}
 	}
 	author, e := r.signature("AUTHOR")
@@ -478,7 +482,11 @@ func plumbing(cmd string, args []string, w io.Writer, invalid error) error {
 				if e != nil {
 					return ErrNoMatch
 				}
-				v, _, e = r.previousCheckout(v)
+				var previous string
+				v, previous, e = r.previousCheckout(v)
+				if v == "" {
+					v = previous
+				}
 				if e != nil {
 					return ErrNoMatch
 				}
@@ -571,6 +579,9 @@ func plumbing(cmd string, args []string, w io.Writer, invalid error) error {
 			return e
 		}
 		prefix := o["--prefix"]
+		if prefix != "" && !strings.HasSuffix(prefix, "/") {
+			prefix += "/"
+		}
 		tree := snapshot{}
 		for p, v := range files {
 			if name, ok := strings.CutPrefix(p, prefix); ok {

@@ -12,6 +12,10 @@ func main() {
 		if err == vcs.ErrNoMatch {
 			os.Exit(1)
 		}
+		if err == vcs.ErrMissingRef {
+			fmt.Fprintln(os.Stderr, "error: reference does not exist")
+			os.Exit(2)
+		}
 		if err == vcs.ErrNoMatchingRefs {
 			os.Exit(2)
 		}

@@ -272,6 +272,10 @@ func (r *repo) resolve(name string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		id, err = r.peel(id, "commit")
+		if err != nil {
+			return "", err
+		}
 		for i := 0; i < n; i++ {
 			c, err := r.getCommit(id)
 			if err != nil {
@@ -496,7 +500,8 @@ func (r *repo) writeTree(files snapshot) (string, error) {
 	return r.put(object{"tree", buf.Bytes()})
 }
 
-func (r *repo) files(id string) (snapshot, error) {
+func (r *repo) files(id string) (snapshot, error) { return r.flattenTree(id, false) }
+func (r *repo) flattenTree(id string, dirs bool) (snapshot, error) {
 	result := snapshot{}
 	if id == "" {
 		return result, nil
@@ -524,6 +529,9 @@ func (r *repo) files(id string) (snapshot, error) {
 		for name, e := range sub {
 			path := prefix + name
 			if e.mode == 040000 {
+				if dirs {
+					result[path] = e
+				}
 				if err = visit(e.id, path+"/", depth+1); err != nil {
 					return err
 				}

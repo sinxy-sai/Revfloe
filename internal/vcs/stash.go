@@ -1,10 +1,12 @@
 package vcs
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -101,6 +103,19 @@ func (r *repo) cleanCommand(paths []string, opt options, w io.Writer) error {
 const stashRef = "refs/stash"
 
 func (r *repo) saveStash(opt options, w io.Writer) error {
+	return r.stashPaths(opt, nil, os.Stdin, w)
+}
+func (r *repo) stashPaths(opt options, paths []string, in io.Reader, w io.Writer) error {
+	match, err := r.workSelection(paths)
+	if err != nil {
+		return err
+	}
+	patch := opt.has("-p") || opt.has("--patch")
+	if patch && (opt.has("-u") || opt.has("--include-untracked") || opt.has("-a") || opt.has("--all")) {
+		return errors.New("patch mode cannot include untracked files")
+	}
+	keep := opt.has("-k") || opt.has("--keep-index") || patch && !opt.has("--no-keep-index")
+
 	ref, head, err := r.head()
 	if err != nil {
 		return err
@@ -121,46 +136,89 @@ func (r *repo) saveStash(opt options, w io.Writer) error {
 		return err
 	}
 	r.attr = r.attributesFor(idx.attrSource(), fromWork)
-	files := maps.Clone(staged)
+	files := maps.Clone(base)
+	savedIndex := maps.Clone(base)
+	target := maps.Clone(staged)
+	changed := map[string]bool{}
 	extra := snapshot{}
-	capture := func(name string, prior entry, to snapshot) error {
-		if _, err := r.watch(name, true); err != nil {
-			return err
-		}
-		e, b, err := r.readWork(name, prior, false, true)
-		if err != nil {
-			return err
-		}
-		if e.id == "" {
-			delete(to, name)
-			return nil
-		}
-		if _, err = r.put(object{"blob", b}); err != nil {
-			return err
-		}
-		to[name] = e
-		return nil
+	names := map[string]bool{}
+	for p := range staged {
+		names[p] = true
 	}
-	for name, e := range staged {
-		if e.mode != 0160000 && !idx.normal(name).skip {
-			if err = capture(name, e, files); err != nil {
+	for p := range base {
+		names[p] = true
+	}
+	reader := bufio.NewReader(in)
+	quit, matched := false, false
+	for _, name := range keys(names) {
+		if !match(name) || quit {
+			continue
+		}
+		matched = true
+		e := staged[name]
+		if idx.normal(name).skip || e.mode == 0160000 || base[name].mode == 0160000 {
+			continue
+		}
+		disk := e
+		if e.id != "" {
+			disk, err = r.captureStash(name, e)
+			if err != nil {
 				return err
+			}
+		}
+		if e == base[name] && disk == e {
+			continue
+		}
+		picked, left := disk, base[name]
+		if patch {
+			picked, left, quit, err = r.splitStash(name, base[name], disk, reader, w)
+			if err != nil {
+				return err
+			}
+			if picked == base[name] {
+				continue
+			}
+		} else if keep {
+			left = e
+		}
+		setSnapshotEntry(files, name, picked)
+		setSnapshotEntry(savedIndex, name, e)
+		setSnapshotEntry(target, name, left)
+		if disk != left {
+			changed[name] = true
+		}
+		if !keep && e != base[name] {
+			idx.resolve(name)
+			if b := base[name]; b.id != "" {
+				idx.entries[name] = []record{{entry: b}}
 			}
 		}
 	}
 	all := opt.has("-a") || opt.has("--all")
 	if all || opt.has("-u") || opt.has("--include-untracked") {
 		err = r.untracked(idx, all, false, true, func(name string) error {
-			if err := capture(name, entry{}, extra); err != nil {
-				return err
+			if !match(name) || staged[name].id != "" {
+				return nil
 			}
+			matched = true
+			e, e1 := r.captureStash(name, entry{})
+			if e1 != nil {
+				return e1
+			}
+			if e.id == "" {
+				return fmt.Errorf("untracked file disappeared: %s", name)
+			}
+			extra[name] = e
 			return r.setWork(name, nil, 0)
 		})
 		if err != nil {
 			return err
 		}
 	}
-	if maps.Equal(staged, base) && maps.Equal(files, staged) && len(extra) == 0 {
+	if !matched && len(paths) > 0 {
+		return errors.New("pathspec did not match any files")
+	}
+	if maps.Equal(savedIndex, base) && maps.Equal(files, base) && len(extra) == 0 {
 		fmt.Fprintln(w, "No local changes to save")
 		return nil
 	}
@@ -175,7 +233,7 @@ func (r *repo) saveStash(opt options, w io.Writer) error {
 	} else {
 		subject = "On " + branch + ": " + subject
 	}
-	indexID, err := r.newCommit(staged, []string{head}, "index on "+branch+": "+head[:7])
+	indexID, err := r.newCommit(savedIndex, []string{head}, "index on "+branch+": "+head[:7])
 	if err != nil {
 		return err
 	}
@@ -204,11 +262,12 @@ func (r *repo) saveStash(opt options, w io.Writer) error {
 	if err = r.appendLog(stashRef, old, id, subject, true); err != nil {
 		return err
 	}
-	target := base
-	if opt.has("-k") || opt.has("--keep-index") {
-		target = staged
-	}
-	if err = r.transition(staged, target, nil, true, func() error { return nil }); err != nil {
+	if err = r.applyFiles(staged, target, target, changed, func() error {
+		if keep {
+			return nil
+		}
+		return r.saveIndex(idx)
+	}); err != nil {
 		return err
 	}
 	fmt.Fprintln(w, "Saved working directory and index state", subject)
@@ -223,14 +282,16 @@ func (r *repo) stashCommand(a []string, opt options, w io.Writer) error {
 		a = []string{"push"}
 	}
 	op := a[0]
+	if opt.has("--") && opt["--"] == "0" {
+		a = append([]string{"push"}, a...)
+		op = "push"
+	}
 	if op == "push" || op == "save" {
-		if len(a) > 1 {
-			if op != "save" {
-				return errors.New("path-limited stash is not supported")
-			}
+		if op == "save" && len(a) > 1 {
 			opt["-m"] = strings.Join(a[1:], " ")
+			a = a[:1]
 		}
-		return r.saveStash(opt, w)
+		return r.stashPaths(opt, a[1:], os.Stdin, w)
 	}
 	if len(a) > 2 {
 		return errors.New("expected one stash selector")
@@ -337,7 +398,11 @@ func (r *repo) stashCommand(a []string, opt options, w io.Writer) error {
 				return err
 			}
 		}
-		if err = r.transition(current, result, conflicts, false, func() error { return nil }); err != nil {
+		if len(conflicts) > 0 {
+			if err = r.transition(current, result, conflicts, false, func() error { return nil }); err != nil {
+				return err
+			}
+		} else if err = r.restoreStashChanges(idx, current, result); err != nil {
 			return err
 		}
 		if len(conflicts) > 0 {

@@ -27,14 +27,17 @@ type namedRecord struct {
 }
 
 type index struct {
-	width       int
-	sparse      bool
-	compact     bool
-	sparseTrees []string
-	raw         []byte
-	version     uint32
-	entries     map[string][]record
-	undo        map[string][]record
+	split        bool
+	shared       []byte
+	replacements bool
+	width        int
+	sparse       bool
+	compact      bool
+	sparseTrees  []string
+	raw          []byte
+	version      uint32
+	entries      map[string][]record
+	undo         map[string][]record
 	// Opaque optional data survives a rewrite. Cache extensions with
 	// offsets, file stats, or entry numbers become stale.
 	extra []byte
@@ -94,7 +97,7 @@ func (r *repo) readIndex() (*index, error) {
 		if e != nil || n < 2 || n > 4 {
 			return nil, fmt.Errorf("unsupported index version: %s", value)
 		}
-		return &index{width: r.hashSize(), sparse: r.boolean("index", "sparse", false), version: uint32(n), entries: map[string][]record{}}, nil
+		return &index{split: r.boolean("core", "splitindex", false), width: r.hashSize(), sparse: r.boolean("index", "sparse", false), version: uint32(n), entries: map[string][]record{}}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -299,7 +302,10 @@ func (r *repo) decodeIndex(data []byte) (*index, error) {
 			return nil, err
 		}
 	}
-	idx := &index{width: r.hashSize(), sparse: parts.sparse || r.boolean("index", "sparse", false), raw: data, version: parts.version, entries: map[string][]record{}, extra: parts.extra, undo: parts.undo}
+	idx := &index{split: parts.link != nil || r.boolean("core", "splitindex", false), width: r.hashSize(), sparse: parts.sparse || r.boolean("index", "sparse", false), raw: data, version: parts.version, entries: map[string][]record{}, extra: parts.extra, undo: parts.undo}
+	if parts.link != nil {
+		idx.shared = parts.link[:r.hashSize()]
+	}
 	last := ""
 	for _, item := range parts.records {
 		name := item.name
@@ -373,10 +379,13 @@ func (idx *index) encode() ([]byte, error) {
 		if dir {
 			checked = strings.TrimSuffix(path, "/")
 		}
-		if err := safeName(checked); err != nil {
+		replacement := idx.replacements && path == ""
+		if err := safeName(checked); err != nil && !replacement {
 			return nil, err
 		}
-		sort.Slice(records, func(i, j int) bool { return records[i].stage < records[j].stage })
+		if !replacement {
+			sort.Slice(records, func(i, j int) bool { return records[i].stage < records[j].stage })
+		}
 		for i, item := range records {
 			if len(item.id) != 2*width || !validOID(item.id) || isZero(item.id) {
 				return nil, errors.New("wrong index object format")
@@ -384,7 +393,7 @@ func (idx *index) encode() ([]byte, error) {
 			if err := checkRecord(item); err != nil && !dir {
 				return nil, err
 			}
-			if i > 0 && (records[0].stage == 0 || records[i-1].stage == item.stage) {
+			if !replacement && i > 0 && (records[0].stage == 0 || records[i-1].stage == item.stage) {
 				return nil, errors.New("duplicate index stage")
 			}
 			start := len(data)
@@ -435,6 +444,19 @@ func (r *repo) saveIndex(idx *index) error {
 	if err := r.checkIndexPaths(idx); err != nil {
 		return err
 	}
+	// Worktree writes are pending until the journal commits. The output
+	// size is known already, but its filesystem timestamp is not. Preserve
+	// that distinction from read-tree, which does not update the worktree.
+	if r.tx != nil {
+		for _, c := range r.tx.Changes {
+			if !c.Work || c.After.Hash == "" || c.After.equal(c.Before) {
+				continue
+			}
+			if records := idx.entries[c.Name]; len(records) == 1 && records[0].stage == 0 && !records[0].skip && records[0].mode != 0160000 {
+				records[0].stat = [10]uint32{9: uint32(len(c.After.data))}
+			}
+		}
+	}
 	idx.width = r.hashSize()
 	disk, err := r.compactIndex(idx)
 	if err != nil {
@@ -445,7 +467,12 @@ func (r *repo) saveIndex(idx *index) error {
 			return err
 		}
 	}
-	raw, err := disk.encode()
+	var raw []byte
+	if idx.split {
+		raw, err = r.encodeSplit(disk)
+	} else {
+		raw, err = disk.encode()
+	}
 	if err != nil {
 		return err
 	}

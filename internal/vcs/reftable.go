@@ -29,6 +29,7 @@ type refStack struct {
 
 func emptyStack() *refStack { return &refStack{refs: map[string]string{}, logs: map[string]logEntry{}} }
 func tableMeta(s string) bool {
+	s = strings.TrimPrefix(s, "worktree-")
 	return s == tableList || strings.HasPrefix(s, "reftable/") && tableFile.MatchString(strings.TrimPrefix(s, "reftable/"))
 }
 func tableKey(s string) bool { return validRef(strings.TrimPrefix(s, "logs/")) == nil }
@@ -46,9 +47,42 @@ func (r *repo) refStack() (*refStack, error) {
 	if r.stack != nil {
 		return r.stack, nil
 	}
-	if r.common != "" && r.common != r.dir {
-		return nil, errors.New("linked reftable worktree requires a separate per-worktree stack")
+	shared, e := r.readStack(r.commonDir())
+	if e != nil {
+		return nil, e
 	}
+	r.sharedTables = shared
+	if r.dir == r.commonDir() {
+		r.stack = shared
+		return shared, nil
+	}
+	local, e := r.readStack(r.dir)
+	if e != nil {
+		return nil, e
+	}
+	r.privateTables = local
+	merged := emptyStack()
+	for _, s := range []*refStack{shared, local} {
+		for name, v := range s.refs {
+			if privateRef(name) == (s == local) {
+				merged.refs[name] = v
+			}
+		}
+		for key, v := range s.logs {
+			ref, _, _ := strings.Cut(key, "\x00")
+			if privateRef(ref) == (s == local) {
+				merged.logs[key] = v
+			}
+		}
+	}
+	r.stack = merged
+	return merged, nil
+}
+func privateRef(name string) bool {
+	return name == "HEAD" || strings.HasPrefix(name, "refs/worktree/") || strings.HasPrefix(name, "refs/bisect/") || strings.HasPrefix(name, "refs/rewritten/")
+}
+func (r *repo) readStack(dir string) (*refStack, error) {
+	r = &repo{dir: dir, sha256: r.sha256}
 	if st, e := os.Lstat(r.file("reftable")); e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return nil, errTable
 	}
@@ -70,7 +104,6 @@ func (r *repo) refStack() (*refStack, error) {
 			return nil, fmt.Errorf("%s: %w", file, e)
 		}
 	}
-	r.stack = t
 	return t, nil
 }
 func (r *repo) refBytes(name string) ([]byte, error) {

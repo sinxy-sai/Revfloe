@@ -32,6 +32,18 @@ revfloe diff --cached --name-status
 
 文件内容和可执行位分别处理。文本中互不影响的修改会自动合并，重叠区域按 `merge.conflictStyle` 生成标记。默认 `merge` 显示两侧，`diff3` 加入共同祖先，`zdiff3` 还会把两侧相同的开头和结尾移到冲突区外。可用 `revfloe config merge.conflictStyle zdiff3` 设置。二进制文件保留一侧的完整内容。按文件指定 `merge=union` 等规则见[文件属性](attributes.md)。
 
+## 选择策略
+
+| 策略 | 用途和边界 |
+| --- | --- |
+| `-s ort`、`-s recursive` | 走 Revfloe 的三方合并实现。多个最佳共同祖先会合成为虚拟祖先，内部文本冲突采用更宽的标记，避免与最终冲突混淆 |
+| `-s resolve` | 两个分支间按路径合并，关闭重命名推断 |
+| `-s subtree` | 自动尝试对齐目录层级。可用 `-Xsubtree=vendor/lib` 明确前缀 |
+| `-s ours` | 保留当前树，把其他分支记入父提交 |
+| `-s octopus` | 合并多个分支。需要手工解决时停止发布 |
+
+合成祖先时遇到无法安全表达的二进制冲突，操作会停止。遇到普通文本冲突可用 `revfloe mergetool -t 工具名 -- 路径`，检查暂存结果后再继续。外部驱动的配置见[属性和合并工具](attributes.md)。
+
 ## 多个分支和目录移动
 
 `revfloe merge one two` 在内存中依次合并各个分支。若有冲突，整个多头合并停止，工作区、索引和当前分支保持原样。可改为逐个合并并解决冲突。使用 `--no-commit` 可以先审查结果，再用 `merge --continue` 创建含多个父提交的合并提交。
@@ -93,7 +105,7 @@ revfloe rerere diff
 
 ## 整理本地提交
 
-在 `topic` 上执行 `revfloe rebase main`，将分叉后的普通提交重放到 `main`。默认展开合并历史。`--rebase-merges` 或 `-r` 重建父关系，也可用 `pull --rebase=merges` 在抓取后保留拓扑。需要更换起点时用 `revfloe rebase --onto main old-base`。用 `revfloe rebase -i HEAD~4` 整理最近四个普通提交，或用 `revfloe rebase -i --root` 从根提交开始。
+在 `topic` 上执行 `revfloe rebase main`，将分叉后的普通提交重放到 `main`。默认展开合并历史。`--rebase-merges` 或 `-r` 重建父关系。若原合并的冲突路径、模式和三个阶段的对象仍一致，重建时可以复用原来的手动解决结果。输入改变时需要重新核对冲突。也可用 `pull --rebase=merges` 在抓取后保留拓扑。需要更换起点时用 `revfloe rebase --onto main old-base`。用 `revfloe rebase -i HEAD~4` 整理最近四个普通提交，或用 `revfloe rebase -i --root` 从根提交开始。
 
 计划按从上到下的顺序执行。例如下面的四个 ID 代表编辑器列出的原提交。请保留自己仓库里的 ID，移动整行可以调整顺序。
 

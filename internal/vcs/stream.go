@@ -113,12 +113,15 @@ func openSSH(e endpoint, service string, v int) (*duplex, error) {
 	if service != uploadService && service != receiveService {
 		return nil, errProtocol
 	}
+	return openSSHArgs(sshArgs(e, service, v), v)
+}
+func openSSHArgs(args []string, v int) (*duplex, error) {
 	argv, err := sshCommand()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), transferTimeout)
-	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:], sshArgs(e, service, v)...)...)
+	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:], args...)...)
 	cmd.Env = childEnv()
 	if v > 0 {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("GIT_PROTOCOL=version=%d", v))

@@ -186,11 +186,20 @@ func (r *repo) watchTable(name string) (*change, error) {
 // Translate logical ref and log changes into one immutable table and one
 // manifest switch. The normal journal locks tables.list before publication.
 func (r *repo) planTable(compact bool) error {
-	t, e := r.refStack()
-	if e != nil {
-		return e
+	if _, err := r.refStack(); err != nil {
+		return err
 	}
-	if e = r.expect(tableList, t.manifest); e != nil {
+	if err := r.planStack(r.sharedTables, "", compact); err != nil {
+		return err
+	}
+	if r.privateTables != nil {
+		return r.planStack(r.privateTables, "worktree-", compact)
+	}
+	return nil
+}
+func (r *repo) planStack(t *refStack, prefix string, compact bool) error {
+	var e error
+	if e = r.expect(prefix+tableList, t.manifest); e != nil {
 		return e
 	}
 	refs := map[string]string{}
@@ -204,6 +213,9 @@ func (r *repo) planTable(compact bool) error {
 			continue
 		}
 		name, isLog := strings.CutPrefix(c.Name, "logs/")
+		if r.privateTables != nil && privateRef(name) != (prefix != "") {
+			continue
+		}
 		if !isLog {
 			refs[name] = strings.TrimSpace(string(c.After.data))
 			continue
@@ -270,11 +282,11 @@ func (r *repo) planTable(compact bool) error {
 		return e
 	}
 	file := tableName(lo, hi, raw)
-	if e = r.expect("reftable/"+file, nil); e != nil {
+	if e = r.expect(prefix+"reftable/"+file, nil); e != nil {
 		return e
 	}
-	if e = r.setMeta("reftable/"+file, raw); e != nil {
+	if e = r.setMeta(prefix+"reftable/"+file, raw); e != nil {
 		return e
 	}
-	return r.setMeta(tableList, append(manifest, file+"\n"...))
+	return r.setMeta(prefix+tableList, append(manifest, file+"\n"...))
 }

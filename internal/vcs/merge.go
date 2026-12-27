@@ -16,6 +16,9 @@ type mergeOptions struct {
 
 func (r *repo) mergeSettings(label string, opt options) (mergeOptions, error) {
 	threshold, err := r.renameThreshold("merge", opt)
+	if opt.get("-s", opt["--strategy"]) == "resolve" {
+		threshold = 0
+	}
 	if err != nil {
 		return mergeOptions{}, err
 	}
@@ -26,6 +29,9 @@ func (r *repo) mergeSettings(label string, opt options) (mergeOptions, error) {
 		return mergeOptions{}, errors.New("expected merge, diff3 or zdiff3 conflict style")
 	}
 	favor := opt.get("-X", opt["--strategy-option"])
+	if strings.HasPrefix(favor, "subtree=") || favor == "subtree" {
+		favor = ""
+	}
 	switch favor {
 	case "", "ours", "theirs":
 	case "no-renames":
@@ -71,7 +77,7 @@ func indexStages(list []record) stages {
 
 // Merge executable mode and content independently. A delete/modify or
 // binary conflict keeps a real side in the worktree, never synthetic text.
-func (r *repo) mergeFile(s stages, attrs attributes, opt mergeTextOptions) (entry, bool, error) {
+func (r *repo) mergeFile(s stages, attrs attributes, opt mergeTextOptions, names ...string) (entry, bool, error) {
 	base, a, b := s[0], s[1], s[2]
 	if a.id == "" {
 		return b, false, nil
@@ -105,6 +111,10 @@ func (r *repo) mergeFile(s stages, attrs attributes, opt mergeTextOptions) (entr
 		return binary()
 	}
 	var contents [3][]byte
+	var external string
+	if strings.HasPrefix(driver, "=") && driver != "=text" && driver != "=union" {
+		external = r.driverCommand("merge." + driver[1:] + ".driver")
+	}
 	for i, e := range s {
 		if e.id == "" {
 			continue
@@ -119,7 +129,7 @@ func (r *repo) mergeFile(s stages, attrs attributes, opt mergeTextOptions) (entr
 		if o.kind != "blob" {
 			return entry{}, false, errors.New("unsupported merge entry")
 		}
-		if bytes.IndexByte(o.data, 0) >= 0 {
+		if external == "" && bytes.IndexByte(o.data, 0) >= 0 {
 			return binary()
 		}
 		contents[i] = o.data
@@ -129,6 +139,18 @@ func (r *repo) mergeFile(s stages, attrs attributes, opt mergeTextOptions) (entr
 	}
 	if n, err := strconv.Atoi(strings.TrimPrefix(attrs["conflict-marker-size"], "=")); err == nil && n > 0 && n <= 1024 {
 		opt.width = n
+	}
+	if external != "" {
+		name := ""
+		if len(names) > 0 {
+			name = names[0]
+		}
+		b, ok, err := r.externalMerge(external, name, contents, opt)
+		if err != nil {
+			return entry{}, false, err
+		}
+		id, err := r.put(object{"blob", b})
+		return entry{mode, id}, ok && modeOK, err
 	}
 	merged, clean := mergeText(contents[0], contents[1], contents[2], opt)
 	id, err := r.put(object{"blob", merged})
@@ -217,7 +239,7 @@ func (r *repo) combine(common, original, target snapshot, cfg mergeOptions) (sna
 			if err != nil {
 				return nil, nil, err
 			}
-			e, clean, err = r.mergeFile(s, attrs, cfg.text)
+			e, clean, err = r.mergeFile(s, attrs, cfg.text, name)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -236,8 +258,8 @@ func (r *repo) combine(common, original, target snapshot, cfg mergeOptions) (sna
 }
 
 // For criss-cross histories form a virtual ancestor by recursively
-// merging the best common ancestors. Never select an arbitrary base
-// when combining the ancestors would itself require human resolution.
+// merging the best common ancestors. A conflicted text base keeps both
+// variants with wider markers; only the final merge produces index stages.
 func (r *repo) mergeAncestor(ids []string, depth int) (snapshot, error) {
 	if len(ids) == 0 {
 		return snapshot{}, nil
@@ -262,12 +284,21 @@ func (r *repo) mergeAncestor(ids []string, depth int) (snapshot, error) {
 		if err != nil {
 			return nil, err
 		}
-		merged, conflicts, err := r.mergeSnapshots(base, current, other, "common ancestor")
+		cfg, e := r.mergeSettings("Temporary merge branch 2", nil)
+		if e != nil {
+			return nil, e
+		}
+		cfg.text.ours = "Temporary merge branch 1"
+		cfg.text.width = 9 + depth*2
+		merged, conflicts, err := r.combine(base, current, other, cfg)
 		if err != nil {
 			return nil, err
 		}
-		if len(conflicts) > 0 {
-			return nil, errors.New("ambiguous merge bases have conflicting changes")
+		for name, list := range conflicts {
+			st := indexStages(list)
+			if !regular(st[1]) || !regular(st[2]) || merged[name] == st[1] || merged[name] == st[2] {
+				return nil, fmt.Errorf("cannot form a virtual base for non-text conflict %s", name)
+			}
 		}
 		current = merged
 	}

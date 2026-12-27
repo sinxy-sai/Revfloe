@@ -315,7 +315,7 @@ func (r *repo) amend(message string, w io.Writer) error {
 			return errors.New("amend requires an edit stop")
 		}
 	}
-	idx, err := r.readIndex()
+	idx, err := r.commitStage()
 	if err != nil {
 		return err
 	}

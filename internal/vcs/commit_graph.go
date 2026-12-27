@@ -16,6 +16,10 @@ const moreEdges = 0x80000000
 
 type commitGraph struct {
 	oidTable
+	previous                     *commitGraph
+	base                         int
+	hashes                       []string
+	bloomIndex, filters          []byte
 	data, edges, dates, overflow []byte
 }
 type graphRow struct {
@@ -26,6 +30,13 @@ type graphRow struct {
 
 func (g *commitGraph) row(i int) (graphRow, error) {
 	var v graphRow
+	if i < 0 || i >= g.count() {
+		return v, badChunks
+	}
+	if i < g.base {
+		return g.previous.row(i)
+	}
+	i -= g.base
 	p := g.data[i*(g.width+16):]
 	v.tree = hex.EncodeToString(p[:g.width])
 	p = p[g.width:]
@@ -78,25 +89,6 @@ func (g *commitGraph) row(i int) (graphRow, error) {
 		}
 	}
 	return v, badChunks
-}
-func (r *repo) readGraph() (*commitGraph, error) {
-	b, e := os.ReadFile(r.file(graphPath))
-	if e != nil {
-		return nil, e
-	}
-	c, e := r.parseChunks(b, "CGPH")
-	if e != nil {
-		return nil, e
-	}
-	t, e := r.oidTable(c)
-	if e != nil {
-		return nil, e
-	}
-	g := &commitGraph{t, c["CDAT"], c["EDGE"], c["GDA2"], c["GDO2"]}
-	if len(g.overflow)%8 != 0 || len(g.data) != g.count()*(g.width+16) || len(g.edges)%4 != 0 || c["GDA2"] != nil && len(c["GDA2"]) != 4*g.count() {
-		return nil, badChunks
-	}
-	return g, nil
 }
 func (r *repo) parentsOf(id string) ([]string, error) {
 	if !r.graphChecked {
@@ -153,8 +145,25 @@ func (r *repo) verifyGraph() error {
 	return nil
 }
 func (r *repo) writeGraph(opt options) error {
-	if len(r.shallow) > 0 || exists(r.file("objects/info/commit-graphs/commit-graph-chain")) {
-		return errors.New("cannot replace a split graph or write a graph with shallow boundaries")
+	if len(r.shallow) > 0 {
+		return errors.New("cannot write a graph with shallow boundaries")
+	}
+	split := opt.has("--split") || exists(r.file(graphChain))
+	replace := opt["--split"] == "replace"
+	var base *commitGraph
+	if split && !replace && exists(r.file(graphChain)) {
+		var e error
+		base, e = r.readGraph()
+		if e != nil {
+			return e
+		}
+		if len(base.hashes) >= 64 || base.dates == nil {
+			base = nil
+		}
+	}
+	changed := opt.has("--changed-paths") || !opt.has("--no-changed-paths") && base != nil && base.filters != nil
+	if opt.has("--changed-paths") && opt.has("--no-changed-paths") {
+		return errors.New("conflicting bloom options")
 	}
 	var todo []string
 	if opt.has("--stdin-commits") {
@@ -177,7 +186,7 @@ func (r *repo) writeGraph(opt options) error {
 		}
 	}
 	rows := map[string]graphRow{}
-	if opt.has("--append") && exists(r.file(graphPath)) {
+	if opt.has("--append") && base == nil && (exists(r.file(graphPath)) || exists(r.file(graphChain))) {
 		old, e := r.readGraph()
 		if e != nil {
 			return e
@@ -203,6 +212,10 @@ func (r *repo) writeGraph(opt options) error {
 	for len(todo) > 0 {
 		id := todo[len(todo)-1]
 		v, found := rows[id]
+		if !found && base != nil && base.position(id) >= 0 {
+			todo = todo[:len(todo)-1]
+			continue
+		}
 		if !found {
 			c, e := r.getCommit(id)
 			if e != nil {
@@ -220,6 +233,16 @@ func (r *repo) writeGraph(opt options) error {
 			pending := false
 			for _, p := range v.parents {
 				pv, ok := rows[p]
+				if !ok && base != nil {
+					if j := base.position(p); j >= 0 {
+						var err error
+						pv, err = base.row(j)
+						if err != nil {
+							return err
+						}
+						ok = true
+					}
+				}
 				if !ok {
 					todo = append(todo, p)
 					pending = true
@@ -241,12 +264,32 @@ func (r *repo) writeGraph(opt options) error {
 		todo = todo[:len(todo)-1]
 	}
 	ids := keys(rows)
-	if len(ids) >= noParent {
+	offset := 0
+	if base != nil {
+		if len(ids) == 0 {
+			return nil
+		}
+		offset = base.count()
+	}
+	if offset+len(ids) >= noParent {
 		return badChunks
 	}
 	pos := map[string]uint32{}
 	for i, id := range ids {
-		pos[id] = uint32(i)
+		pos[id] = uint32(offset + i)
+	}
+	if base != nil {
+		for _, v := range rows {
+			for _, p := range v.parents {
+				if _, ok := pos[p]; !ok {
+					j := base.position(p)
+					if j < 0 {
+						return badChunks
+					}
+					pos[p] = uint32(j)
+				}
+			}
+		}
 	}
 	list := lookupChunks(ids)
 	var data, edges, dates, overflow []byte
@@ -288,5 +331,15 @@ func (r *repo) writeGraph(opt options) error {
 	}
 	r.graph = nil
 	r.graphChecked = false
+	if changed {
+		bi, bd, e := r.bloomChunks(ids, rows)
+		if e != nil {
+			return e
+		}
+		list = append(list, chunk{"BIDX", bi}, chunk{"BDAT", bd})
+	}
+	if split {
+		return r.publishGraphLayer(base, list)
+	}
 	return publishIndex(r.file(graphPath), r.chunkFile("CGPH", 0, list))
 }

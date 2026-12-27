@@ -43,7 +43,7 @@ func (r *repo) parseChunks(b []byte, magic string) (chunks, error) {
 		h = 12
 	}
 	end := len(b) - r.hashSize()
-	if end < h+12 || string(b[:4]) != magic || b[4] != 1 && !(magic == "MIDX" && b[4] == 2) || b[5] != hashVersion(r.hashSize()) || b[7] != 0 || !bytes.Equal(checksum(r.hashSize(), b[:end]), b[end:]) {
+	if end < h+12 || string(b[:4]) != magic || b[4] != 1 && !(magic == "MIDX" && b[4] == 2) || b[5] != hashVersion(r.hashSize()) || magic != "CGPH" && b[7] != 0 || !bytes.Equal(checksum(r.hashSize(), b[:end]), b[end:]) {
 		return nil, badChunks
 	}
 	n := int(b[6])

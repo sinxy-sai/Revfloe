@@ -11,12 +11,19 @@ import (
 )
 
 func blobLimit(filter string) (int64, error) {
+	if raw, ok := strings.CutPrefix(filter, "tree:"); ok {
+		n, e := strconv.ParseUint(raw, 10, 31)
+		if e != nil {
+			return 0, errors.New("expected non-negative tree depth")
+		}
+		return int64(n), nil
+	}
 	if filter == "blob:none" {
 		return 0, nil
 	}
 	raw, ok := strings.CutPrefix(filter, "blob:limit=")
 	if !ok || len(raw) == 0 {
-		return 0, errors.New("expected blob:none or blob:limit=<size>[k|m|g]")
+		return 0, errors.New("expected tree:<depth>, blob:none or blob:limit=<size>[k|m|g]")
 	}
 	scale := int64(1)
 	if i := strings.IndexByte("kmg", raw[len(raw)-1]|0x20); i >= 0 {
@@ -97,7 +104,7 @@ func (r *repo) repositoryExtensions() error {
 }
 
 // A configured remote alone never turns an arbitrary missing object into
-// a promise. Only blob edges from a marked pack may be deferred.
+// a promise. Only object edges from a marked pack may be deferred.
 func (r *repo) promised(id string) bool {
 	if os.Getenv("GIT_NO_LAZY_FETCH") == "1" || r.promisor == "" || r.fetching || !validOID(id) {
 		return false
@@ -113,6 +120,11 @@ func (r *repo) promised(id string) bool {
 			}
 			for i := 0; i < p.n; i++ {
 				o, err := r.readLocal(hex.EncodeToString(p.oid(i)))
+				if err == nil && o.kind == "commit" {
+					if c, e := decodeCommit(o); e == nil {
+						r.promises[c.tree] = true
+					}
+				}
 				if err != nil || o.kind != "tree" {
 					continue
 				}
@@ -121,7 +133,7 @@ func (r *repo) promised(id string) bool {
 					continue
 				}
 				for _, e := range entries {
-					if blobMode(e.mode) {
+					if blobMode(e.mode) || e.mode == 040000 {
 						r.promises[e.id] = true
 					}
 				}
@@ -172,8 +184,8 @@ func (r *repo) hydrate(ids []string) error {
 		if a.local != nil {
 			for _, id := range batch {
 				o, err := a.local.readLocal(id)
-				if err != nil || o.kind != "blob" {
-					return fmt.Errorf("missing promised blob %s", id)
+				if err != nil || (o.kind != "blob" && o.kind != "tree") {
+					return fmt.Errorf("missing promised object %s", id)
 				}
 			}
 			_, err = r.storePack(a.local, batch, standardPack())
@@ -186,8 +198,8 @@ func (r *repo) hydrate(ids []string) error {
 		}
 		for _, id := range batch {
 			o, err := r.readLocal(id)
-			if err != nil || o.kind != "blob" {
-				return fmt.Errorf("remote did not supply blob %s", id)
+			if err != nil || (o.kind != "blob" && o.kind != "tree") {
+				return fmt.Errorf("remote did not supply object %s", id)
 			}
 		}
 	}
@@ -200,27 +212,36 @@ func (r *repo) promisorCommand(args []string, w io.Writer) error {
 	if r.promisor == "" {
 		return errors.New("no promisor remote")
 	}
-	r.promised(r.zero())
-	var ids []string
-	for _, id := range keys(r.promises) {
-		ok, err := r.hasObject(id)
-		if err != nil {
-			return err
+	for layer := 0; layer <= 258; layer++ {
+		r.promised(r.zero())
+		var ids []string
+		for _, id := range keys(r.promises) {
+			ok, err := r.hasObject(id)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				ids = append(ids, id)
+			}
 		}
-		if !ok {
-			ids = append(ids, id)
+		if args[0] == "fetch" {
+			if len(ids) == 0 {
+				return nil
+			}
+			if err := r.hydrate(ids); err != nil {
+				return err
+			}
+			continue
 		}
+		for _, id := range ids {
+			fmt.Fprintln(w, id)
+		}
+		return nil
 	}
-	if args[0] == "fetch" {
-		return r.hydrate(ids)
-	}
-	for _, id := range ids {
-		fmt.Fprintln(w, id)
-	}
-	return nil
+	return errors.New("excessive missing tree depth")
 }
 
-// Only advertise individual blobs reachable from public heads or tags.
+// Only advertise individual trees and blobs reachable from public heads or tags.
 // A guessed object name must not grant access to private/dangling data.
 func (r *repo) allowWant(id string, allowed map[string]bool) bool {
 	if allowed[id] {
@@ -240,7 +261,7 @@ func (r *repo) allowWant(id string, allowed map[string]bool) bool {
 		return false
 	}
 	o, err := r.readLocal(id)
-	return err == nil && o.kind == "blob"
+	return err == nil && (o.kind == "blob" || o.kind == "tree")
 }
 func (r *repo) filtered(filter string) (*repo, error) {
 	if filter == "" {
@@ -251,6 +272,11 @@ func (r *repo) filtered(filter string) (*repo, error) {
 		return nil, err
 	}
 	v := *r
-	v.omit = &n
+	if strings.HasPrefix(filter, "tree:") {
+		limit := int(n)
+		v.treeLimit = &limit
+	} else {
+		v.omit = &n
+	}
 	return &v, nil
 }

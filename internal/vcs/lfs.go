@@ -344,6 +344,10 @@ func (r *repo) lfsCommand(a []string, opt options, w io.Writer) error {
 	}
 	sub, args := a[0], a[1:]
 	switch sub {
+	case "lock", "unlock", "locks":
+		return r.lfsLocks(sub, args, opt, w)
+	case "migrate":
+		return r.migrateLFS(args, opt, w)
 	case "track", "untrack":
 		return r.lfsTrack(args, sub == "untrack", w)
 	case "ls-files", "status", "fsck", "fetch", "push", "pull", "checkout":

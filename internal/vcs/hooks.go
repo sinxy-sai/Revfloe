@@ -58,9 +58,41 @@ func (r *repo) hook(name string, input io.Reader, env []string, args ...string) 
 			c.Env = append(c.Env, "PATH="+usr+string(os.PathListSeparator)+os.Getenv("PATH"))
 		}
 	}
+	// For commit -a, expose the pending index to hooks without replacing
+	// the user's partially staged index before the transaction commits.
+	var staged *change
+	var temp string
+	if r.tx != nil && r.tx.Operation == "commit" && (r.runOpts.has("-a") || r.runOpts.has("--all")) {
+		var err error
+		staged, err = r.watch("index", false)
+		if err != nil {
+			return err
+		}
+		f, err := os.CreateTemp(r.dir, "index-hook-")
+		if err != nil {
+			return err
+		}
+		temp = f.Name()
+		defer os.Remove(temp)
+		_, err = f.Write(staged.After.data)
+		if err = errors.Join(err, f.Close()); err != nil {
+			return err
+		}
+		env = append(env, "GIT_INDEX_FILE="+temp)
+	}
 	c.Env = append(c.Env, env...)
 	if e := c.Run(); e != nil {
 		return fmt.Errorf("%s hook: %w", name, e)
+	}
+	if staged != nil && name == "pre-commit" {
+		im, err := snapshotFile(temp)
+		if err != nil {
+			return err
+		}
+		if im.Hash == "" {
+			return errors.New("pre-commit removed the index")
+		}
+		staged.After = imageOf(im.data, staged.After.Mode)
 	}
 	return nil
 }

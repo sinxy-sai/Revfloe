@@ -91,7 +91,7 @@ func (r *repo) commitIndex(message string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	idx, err := r.readIndex()
+	idx, err := r.commitStage()
 	if err != nil {
 		return err
 	}
@@ -284,6 +284,9 @@ func (r *repo) transition(from, to snapshot, conflicts map[string][]record, abor
 			if list := old[name]; len(list) == 1 && list[0].stage == 0 {
 				rec.skip = list[0].skip
 				rec.assume = list[0].assume && list[0].entry == e
+				if list[0].entry == e {
+					rec.stat = list[0].stat
+				}
 			}
 			idx.entries[name] = []record{rec}
 		}
@@ -445,34 +448,14 @@ func (r *repo) switchBranch(name, start string, create, detach bool) error {
 	})
 }
 
-func (r *repo) branch(name, start string, remove bool) error {
+func (r *repo) branch(name, start string) error {
 	ref, err := branchRef(name)
 	if err != nil {
 		return err
 	}
-	head, tip, err := r.head()
+	_, tip, err := r.head()
 	if err != nil {
 		return err
-	}
-	if remove {
-		if err := r.branchAvailable(ref); err != nil {
-			return err
-		}
-		if ref == head {
-			return errors.New("cannot delete the current branch")
-		}
-		id, err := r.ref(ref)
-		if err != nil {
-			return err
-		}
-		reachable, err := r.ancestors(tip)
-		if err != nil {
-			return err
-		}
-		if _, ok := reachable[id]; !ok {
-			return errors.New("branch missing or not fully merged")
-		}
-		return r.deleteRefs(map[string]string{ref: id})
 	}
 	if start != "" {
 		tip, err = r.resolve(start)
@@ -549,6 +532,20 @@ func (r *repo) merge(other, label string, opt options, w io.Writer) error {
 	common, err := r.mergeAncestor(bases, 0)
 	if err != nil {
 		return err
+	}
+	if len(bases) > 1 && opt.get("-s", opt["--strategy"]) == "resolve" {
+		return errors.New("resolve strategy requires one merge base")
+	}
+	shift := opt.get("-X", opt["--strategy-option"])
+	if opt.get("-s", opt["--strategy"]) == "subtree" || shift == "subtree" || strings.HasPrefix(shift, "subtree=") {
+		prefix, provided := strings.CutPrefix(shift, "subtree=")
+		if provided && (prefix == "" || safeName(prefix) != nil) {
+			return errors.New("invalid subtree prefix")
+		}
+		common, target, err = shiftSubtree(original, common, target, prefix)
+		if err != nil {
+			return err
+		}
 	}
 	files, conflicts, err := r.combine(common, original, target, cfg)
 	if err != nil {

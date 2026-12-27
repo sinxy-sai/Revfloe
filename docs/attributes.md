@@ -67,6 +67,23 @@ revfloe ls-files --eol
 
 `--renormalize` 只处理已跟踪项，也会暂存范围内的删除。它允许重新处理之前保留的 CRLF，跳过通常的安全换行检查，保留磁盘文件并排除未跟踪的新文件。检查暂存差异后再提交。
 
-编码转换使用 `golang.org/x/text`。已测试 UTF-16LE 和 GBK。无法无损往返的输入、错误的 BOM 或不支持的编码都会使操作失败。Revfloe 不执行外部 clean、smudge 或 process 程序。`filter=lfs` 使用[内置 LFS 处理器](projects.md)。其他可选过滤器会被跳过，配置为 `required` 的未知过滤器将阻止相应转换。
+编码转换使用 `golang.org/x/text`。已测试 UTF-16LE 和 GBK。无法无损往返的输入、错误的 BOM 或不支持的编码都会使操作失败。Revfloe 支持每次转换启动一个 `clean` 或 `smudge` 进程。暂未支持长驻 `filter.<名称>.process` 协议。`filter=lfs` 使用[内置 LFS 处理器](projects.md)。没有可用命令时，可选过滤器跳过转换，设置 `required = true` 会阻止操作。
+
+## 过滤器、合并驱动与外部工具
+
+属性文件可以选择处理器。命令来自系统配置、用户配置或本次命令的 `-c` 选项。默认忽略仓库和工作树配置中的外部驱动命令。审核过仓库配置后，可用 `revfloe -c revfloe.trustDrivers=true merge topic` 对这次操作授权。执行外部工具需要本地 `sh`。
+
+例如，在临时仓库的 `.gitattributes` 中写入 `*.txt filter=case`，在受信任的配置中定义下面的处理器。它会改变文件内容，只适合演示。
+
+```ini
+[filter "case"]
+    clean = tr a-z A-Z
+    smudge = tr A-Z a-z
+    required = true
+```
+
+暂存时 `clean` 从标准输入读取工作区字节并输出大写文本，检出时 `smudge` 输出小写文本。`%f` 表示当前路径。外部合并驱动由 `merge.<名称>.driver` 指定，`%O`、`%A`、`%B` 分别代表祖先、本方和对方的临时文件。驱动把结果写回 `%A`，成功时退出码为 0。
+
+`difftool.<名称>.cmd` 可以读取 `$LOCAL` 和 `$REMOTE`。`mergetool.<名称>.cmd` 还会收到 `$BASE` 和 `$MERGED`，成功退出后 Revfloe 读取 `$MERGED` 并暂存。操作完成后用 `revfloe diff --cached` 检查结果。
 
 参阅 Git 的[属性规则](https://git-scm.com/docs/gitattributes)、[属性查询](https://git-scm.com/docs/git-check-attr)和[配置说明](https://git-scm.com/docs/git-config)。

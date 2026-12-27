@@ -324,6 +324,9 @@ func (r *repo) walkHistory(args []string, o options) ([]revision, error) {
 			continue
 		}
 		if len(paths) > 0 || o.has("-S") || o.has("-G") {
+			if len(paths) == 1 && len(c.parents) <= 1 && !o.has("--follow") && !o.has("-G") && !o.has("-S") && r.bloomExcludes(v.id, paths[0]) {
+				continue
+			}
 			v.paths = slices.Clone(paths)
 			changed, e := r.pickChanges(c, paths, o, regex["-G"])
 			if e != nil {

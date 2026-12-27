@@ -62,6 +62,10 @@ func moveAdditions(base, moving, other snapshot, moves, opposite map[string]rena
 func (r *repo) mergeMany(args []string, o options, w io.Writer) error {
 	strategy := o.get("-s", o["--strategy"])
 	switch strategy {
+	case "resolve", "subtree":
+		if len(args) != 1 {
+			return errors.New("two-head merge strategy requires a single other head")
+		}
 	case "", "ort", "recursive", "ours", "octopus":
 	default:
 		return errors.New("unknown merge strategy")

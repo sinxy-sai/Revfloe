@@ -984,7 +984,14 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 				}
 			}
 		}
-		if a == b && !renaming && !unmerged[p] {
+		// Plumbing reports paths with uninitialized stat fields after
+		// read-tree, until update-index --refresh validates the worktree.
+		statDirty := false
+		if idx != nil && a == b && b.id != "" && opt.has("stat-only") {
+			rec := idx.normal(p)
+			statDirty = !rec.skip && !rec.assume && rec.stat[2] == 0 && rec.stat[3] == 0 && rec.stat[9] == 0 && len(right) > 0
+		}
+		if a == b && !renaming && !unmerged[p] && !statDirty {
 			continue
 		}
 		if opt.has("--name-only") || opt.has("--name-status") || opt.has("--raw") {
@@ -997,6 +1004,9 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 			}
 			if !opt.has("--name-only") {
 				code := string(difference(a, b))
+				if statDirty {
+					code = "M"
+				}
 				if unmerged[p] {
 					code = "U"
 				} else if renaming {
@@ -1007,7 +1017,7 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 				}
 				if opt.has("--raw") {
 					hash := b.id
-					if idx != nil && b != after[p] {
+					if idx != nil && (b != after[p] || statDirty) {
 						hash = ""
 					}
 					fmt.Fprintf(w, ":%06o %06o %s %s ", a.mode, b.mode, r.logOID(a.id), r.logOID(hash))
@@ -1045,6 +1055,12 @@ func (r *repo) diffTrees(w io.Writer, opt options, before, after snapshot, idx *
 				return err
 			}
 			right = o.data
+		}
+		if opt.has("difftool") {
+			if err := r.diffTool(opt, p, left, right, w); err != nil {
+				return err
+			}
+			continue
 		}
 		attrs, err := source.collect(p)
 		if err != nil {
